@@ -176,8 +176,13 @@ func requireDecodeEOF(decoder *json.Decoder) error {
 }
 
 // CredentialIdentity hashes the complete canonical non-secret profile
-// identity. Any endpoint, account, capability, executor, assurance, or
-// credential-generation change invalidates bound credentials and policies.
+// identity. Any endpoint, account, executor, assurance, or credential-generation
+// change invalidates bound credentials and policies. Capabilities are part of
+// the hash, but the credential binding recomputes it from the capability list
+// recorded in the credential itself (auth.ValidateCredentialBinding), so
+// capability drift between the profile and its credential is not a binding
+// mismatch. Policies, saved defaults, and operator plans still hash the
+// profile's current capabilities.
 func CredentialIdentity(value Profile) string {
 	type identity struct {
 		Version              int          `json:"version"`

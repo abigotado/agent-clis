@@ -341,6 +341,14 @@ Add or replace one strict non-secret profile
 | --- | --- | --- | --- |
 | `--from` | string |  | bounded non-secret profile JSON file |
 
+### `youtrack-agent-cli profile capabilities set`
+
+Replace a profile's complete capability list
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--capability` | stringArray |  | capability in the complete replacement list; repeat per value |
+
 ### `youtrack-agent-cli profile defaults clear`
 
 Clear saved read and write profile defaults

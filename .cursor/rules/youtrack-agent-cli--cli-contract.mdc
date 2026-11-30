@@ -126,6 +126,22 @@ Two hazards that are easy to reintroduce:
   Auth, profile administration, project policy, and native `mutation` retain
   explicit-profile requirements. No-profile `capabilities` stays build-only;
   `operator-write status` is local and never consults defaults.
+- `profile capabilities set --profile NAME --capability CAP...` replaces one
+  profile's complete capability list (repeat `--capability`; the CLI neither
+  sorts nor dedupes, and an invalid list is `PROFILE_CAPABILITIES_INVALID`,
+  exit 2). `--profile` is explicit only; saved defaults are never consulted.
+  It requires `--yes` except network-free `--dry-run`, and it touches no
+  credential. A partial failure that cannot be restored is
+  `PROFILE_CAPABILITIES_INCOMPLETE` (exit 9): re-run the same command. A
+  post-commit durability failure is returned as an error, like
+  `profile defaults set`, though the change is applied.
+- Capability-only drift between a profile and its stored credential is no
+  longer `CREDENTIAL_BINDING_MISMATCH`; the credential binding covers the
+  instance/account/OAuth topology, generation, executor, and assurance.
+- A capability change takes effect for invocations that start after the
+  command returns. Existing plans and snapshots of the profile become
+  `OPERATOR_BINDING_STALE`, or `OPERATOR_CAPABILITY_REQUIRED` when their kind
+  was removed.
 - Output is `-o/--output {text,json,raw}` plus `--fields`. `--json` is a
   retained hidden alias.
 - **Output defaults to `json` when stdout is not a TTY.** Do not make an agent
