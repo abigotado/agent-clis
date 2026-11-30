@@ -485,6 +485,37 @@ func TestSetProfileCapabilitiesCompensatesFailedCommit(t *testing.T) {
 		env.requireResolves(t, "write")
 	})
 
+	t.Run("a failed commit with dependents pre-bound by an interrupted run reports PROFILE_CAPABILITIES_INCOMPLETE and a re-run completes", func(t *testing.T) {
+		env := newCapabilityEnv(t, capsUpdate, true)
+		env.saveDefaults(t, "work", "work")
+		oldProfile := env.profile(t)
+		env.preBind(t, oldProfile, capsWide)
+		seamChmod(t, env, env.profilesPath())
+
+		_, err := env.set(capsWide, true, t)
+
+		typed := requireCapabilityError(t, err, "PROFILE_CAPABILITIES_INCOMPLETE", errx.CodeConflict)
+		if !strings.Contains(typed.Hint, "re-run") {
+			t.Errorf("hint=%q, want the re-run instruction", typed.Hint)
+		}
+		restoreMode(t, env.profilesPath())
+		if !reflect.DeepEqual(env.profile(t), oldProfile) {
+			t.Fatal("profile changed despite the failed commit")
+		}
+
+		env.service.beforeCapabilityDefaultsUpdate = nil
+		info := env.mustSet(t, capsWide)
+
+		if info.State != "applied" || info.WritePolicy != "already_bound" || info.ReadDefault != "already_bound" || info.WriteDefault != "already_bound" {
+			t.Fatalf("re-run info=%#v", info)
+		}
+		if _, err := env.service.GetPolicy(t.Context(), "work"); err != nil {
+			t.Fatalf("policy is not bound after the re-run: %v", err)
+		}
+		env.requireResolves(t, "read")
+		env.requireResolves(t, "write")
+	})
+
 	t.Run("a failed restore reports PROFILE_CAPABILITIES_INCOMPLETE and a re-run completes", func(t *testing.T) {
 		env := newCapabilityEnv(t, capsUpdate, true)
 		oldProfile := env.profile(t)

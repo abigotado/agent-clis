@@ -651,9 +651,8 @@ permission; a local capability is not proof of server grants.
 
 This operation requires a separately declared `comment-delete` capability,
 canonically after `comment-add`, plus the existing exact identity-bound project
-policy. No existing profile gains deletion authority. An explicitly authorized
-capability change invalidates credential, project-policy and saved-selection
-bindings; re-authenticate and re-establish the exact grants/selection as needed.
+policy. No existing profile gains deletion authority. Add it with an explicitly
+authorized `profile capabilities set` (see "Changing capabilities").
 Feature installation never performs that setup automatically. A profile for a
 different instance or account cannot substitute for the selected target.
 

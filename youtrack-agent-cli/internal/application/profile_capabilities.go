@@ -71,12 +71,13 @@ func (s *Service) SetProfileCapabilities(ctx context.Context, name string, capab
 			Wrap(err)
 	}
 	if !apply {
-		return s.previewProfileCapabilities(ctx, name, capabilities)
+		info, err := s.previewProfileCapabilities(ctx, name, capabilities)
+		return info, mapLocalDenial(err)
 	}
 	// A lock-free lookup first keeps a mistyped --profile from creating the
 	// state directory or a lock file; the locked re-read below decides.
 	if _, err := s.Profiles.Get(ctx, name); err != nil {
-		return ProfileCapabilitiesInfo{}, checkSelectionLookupError(ctx, name, err)
+		return ProfileCapabilitiesInfo{}, mapLocalDenial(checkSelectionLookupError(ctx, name, err))
 	}
 	var info ProfileCapabilitiesInfo
 	var durability error
@@ -95,7 +96,7 @@ func (s *Service) SetProfileCapabilities(ctx context.Context, name string, capab
 		})
 	})
 	if err != nil {
-		return ProfileCapabilitiesInfo{}, err
+		return ProfileCapabilitiesInfo{}, mapLocalDenial(err)
 	}
 	return info, durability
 }
@@ -182,7 +183,14 @@ func (s *Service) applyProfileCapabilities(ctx context.Context, current, target 
 
 	if err := s.Profiles.Put(ctx, target); err != nil {
 		if !profile.WasCommitted(err) {
-			return s.compensateCapabilityRebind(ctx, current, target, policyRebound, readRebound, writeRebound, fmt.Errorf("save profile %q: %w", name, err))
+			cause := fmt.Errorf("save profile %q: %w", name, err)
+			// A dependent an earlier interrupted run already bound to the target
+			// stays there after compensation, so local state remains split and
+			// only a re-run of the same command completes it.
+			if outcome == writepolicy.RebindAlreadyBound || readState == capabilityDefaultAlreadyBound || writeState == capabilityDefaultAlreadyBound {
+				cause = capabilitiesIncomplete(name, cause)
+			}
+			return s.compensateCapabilityRebind(ctx, current, target, policyRebound, readRebound, writeRebound, cause)
 		}
 		*durability = errors.Join(*durability, err)
 	}
@@ -228,9 +236,17 @@ func (s *Service) compensateCapabilityRebind(ctx context.Context, current, targe
 	if failures == nil {
 		return cause
 	}
-	return errx.Conflict("PROFILE_CAPABILITIES_INCOMPLETE", "profile %q capabilities were not saved and dependent local bindings could not be restored", name).
+	return capabilitiesIncomplete(name, errors.Join(cause, failures))
+}
+
+func capabilitiesIncomplete(name string, cause error) error {
+	var typed *errx.Error
+	if errors.As(cause, &typed) && typed.Reason == "PROFILE_CAPABILITIES_INCOMPLETE" {
+		return cause
+	}
+	return errx.Conflict("PROFILE_CAPABILITIES_INCOMPLETE", "profile %q capabilities were not saved and dependent local bindings are split between the old and new list", name).
 		WithHint("re-run the same profile capabilities set command with the same --capability list to complete it").
-		Wrap(errors.Join(cause, failures))
+		Wrap(cause)
 }
 
 // classifyCapabilityDependents reports, without writing, what an apply would

@@ -159,6 +159,20 @@ mandatory; saving a default grants neither credentials nor write permissions.
 youtrack-agent-cli profile defaults clear --write --yes
 ```
 
+`profile defaults show` reports each slot as `unset`, `valid`, `missing_profile`,
+or `stale`. It is diagnostic, not proof of server access. Set/clear support
+network-free `--dry-run` and otherwise require `--yes`. Defaults are non-secret,
+user-scoped metadata beside the profile registry, not project configuration.
+The read-only editions can save a read default and clear either slot, but cannot
+set a write default or gain write commands. The identity edition stays isolated.
+
+Auth, project-policy management, profile administration, and native `mutation`
+commands still require explicit profiles where applicable. `capabilities`
+without `--profile` remains build-only; pass the saved write name from
+`profile defaults show` for local readiness. `operator-write status` remains a
+local plan read and does not consult defaults. A stale plan/default requires an
+explicit decision, not a retry on another profile.
+
 ## Changing a profile's capabilities
 
 ```bash
@@ -177,20 +191,6 @@ to `read` leaves a write default stale. Existing snapshots and plans of the
 profile become stale, so reconcile unresolved writes first. It requires `--yes`
 except for network-free `--dry-run`. `PROFILE_CAPABILITIES_INCOMPLETE` (exit 9)
 means re-run the same command.
-
-`profile defaults show` reports each slot as `unset`, `valid`, `missing_profile`,
-or `stale`. It is diagnostic, not proof of server access. Set/clear support
-network-free `--dry-run` and otherwise require `--yes`. Defaults are non-secret,
-user-scoped metadata beside the profile registry, not project configuration.
-The read-only editions can save a read default and clear either slot, but cannot
-set a write default or gain write commands. The identity edition stays isolated.
-
-Auth, project-policy management, profile administration, and native `mutation`
-commands still require explicit profiles where applicable. `capabilities`
-without `--profile` remains build-only; pass the saved write name from
-`profile defaults show` for local readiness. `operator-write status` remains a
-local plan read and does not consult defaults. A stale plan/default requires an
-explicit decision, not a retry on another profile.
 
 ## Read plane
 

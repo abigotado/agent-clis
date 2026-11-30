@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -181,6 +182,24 @@ func TestRestoringPreviousCapabilitiesReenablesReconcile(t *testing.T) {
 	}
 	if record, err := f.service.OperatorWrites.Get(t.Context(), p.PlanID); err != nil || record.State != operatorwrite.StateUnknown {
 		t.Fatalf("stale reconcile changed the record: %#v %v", record, err)
+	}
+
+	// Removing the kind's own capability fails closed with the capability
+	// error, not the generic stale binding, and still before any credential.
+	narrowed := []profile.Capability{profile.CapabilityRead, profile.CapabilityIssueUpdate}
+	if slices.Contains(narrowed, profile.CapabilityCommentAdd) || !slices.Contains(original.Capabilities, profile.CapabilityCommentAdd) {
+		t.Fatalf("fixture must start with comment-add: %v", original.Capabilities)
+	}
+	if _, err := f.service.SetProfileCapabilities(t.Context(), "work", narrowed, true); err != nil {
+		t.Fatal(err)
+	}
+	_, err = reconcile()
+	requireCapabilityError(t, err, "OPERATOR_CAPABILITY_REQUIRED", errx.CodePermission)
+	if credentials.calls != 0 || network.calls != 0 {
+		t.Fatalf("narrowed reconcile touched credentials=%d network=%d", credentials.calls, network.calls)
+	}
+	if record, err := f.service.OperatorWrites.Get(t.Context(), p.PlanID); err != nil || record.State != operatorwrite.StateUnknown {
+		t.Fatalf("narrowed reconcile changed the record: %#v %v", record, err)
 	}
 
 	if _, err := f.service.SetProfileCapabilities(t.Context(), "work", original.Capabilities, true); err != nil {

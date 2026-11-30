@@ -607,3 +607,19 @@ func TestNarrowToReadKeepsPolicyRebound(t *testing.T) {
 	}
 	env.requireNoTrapCalls(t)
 }
+
+// A profile lock the user cannot open is a local access problem the caller
+// fixes with permissions (exit 8), never an INTERNAL failure. The dry run takes
+// no lock and reads only owner-checked files, so it has no denial to map here.
+func TestSetProfileCapabilitiesMapsDeniedLocalStateToPermission(t *testing.T) {
+	skipWithoutEnforcedModes(t)
+	env := newCapabilityEnv(t, capsUpdate, true)
+	if err := os.WriteFile(env.profilesPath()+".profile-work.lock", nil, 0o000); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := env.set(capsWide, true, t)
+
+	requireCapabilityError(t, err, "LOCAL_STATE_ACCESS_DENIED", errx.CodePermission)
+	env.requireNoTrapCalls(t)
+}
