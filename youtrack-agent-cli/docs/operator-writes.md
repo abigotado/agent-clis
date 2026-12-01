@@ -54,9 +54,9 @@ and macOS identity-only editions cannot execute operator writes.
 
 ## Separate write profile
 
-Preserve the authenticated read-only `work` profile. Capabilities are part of
-credential identity; editing them invalidates the credential/policy binding.
-Create a separately named profile such as `work-write` for the explicitly
+Preserve the authenticated read-only `work` profile. Change an existing
+profile's capabilities only with `profile capabilities set` (see "Changing
+capabilities" below), never by editing files. Create a separately named profile such as `work-write` for the explicitly
 chosen instance/account/OAuth registration, with capabilities
 `read`, `issue-update`, `comment-add`, and `issue-create` when agents should
 open tickets. Then use existing commands:
@@ -69,11 +69,32 @@ youtrack-agent-cli auth allow-projects set --profile work-write --project ID:KEY
 youtrack-agent-cli capabilities --profile work-write -o json
 ```
 
-Replace `ID:KEY` with a verified immutable project ID and key. Adding
-`issue-create`, `issue-create-user-fields`, `issue-link`, `issue-unlink`, `issue-tag`, `attachment-add` or `comment-delete` to an existing profile changes its credential identity, so the
-old credential generation and project policy become stale: log in again and
-set the project allowlist again before preparing any plan. Profile/login/
+Replace `ID:KEY` with a verified immutable project ID and key. Profile/login/
 policy setup requires separate operator authorization; it is not an install hook.
+
+### Changing capabilities
+
+To add or remove `issue-create`, `issue-create-user-fields`, `issue-link`,
+`issue-unlink`, `issue-tag`, `attachment-add`, `comment-delete` or any other
+kind on an existing profile, authenticated or not, replace its complete list:
+
+```sh
+youtrack-agent-cli profile capabilities set --profile work-write --capability read --capability issue-update --capability comment-add --capability issue-edit --dry-run
+youtrack-agent-cli profile capabilities set --profile work-write --capability read --capability issue-update --capability comment-add --capability issue-edit --yes
+```
+
+No logout, re-login or `auth allow-projects set` is needed: the command never
+touches the credential (its binding covers instance/account/OAuth topology,
+generation, executor and assurance, not capabilities), keeps the project
+allowlist by rebinding only its identity, and rebinds saved defaults that still
+fit. It takes effect for invocations that start after it returns. Every existing
+snapshot and plan of the profile becomes `OPERATOR_BINDING_STALE`, or
+`OPERATOR_CAPABILITY_REQUIRED` (exit 8, before any credential access) when its
+kind was removed, so reconcile unresolved writes first; setting the exact
+previous list back makes such a plan reconcilable again.
+`PROFILE_CAPABILITIES_INCOMPLETE` (exit 9) means re-run the same command. An
+agent runs it only on the operator's explicit request naming the profile and the
+capabilities.
 Capabilities describe local build/generation/bound-policy configuration, not
 live Keychain availability, token grants or verified server permissions.
 
@@ -253,8 +274,7 @@ in addition to `issue-create`; without it the CLI refuses with
 `OPERATOR_CAPABILITY_REQUIRED` (exit 8), offline at `prepare` and again at `apply`,
 before any credential or network access. State and enum set or clear needs only
 `issue-create`. Adding the capability to a profile is an explicitly authorized
-`profile add` change that alters the credential identity, so log in again and set the
-project allowlist again.
+`profile capabilities set` change (see "Changing capabilities").
 
 A field the plan does not name follows the project's default value or workflow.
 YouTrack may also refill a cleared field: a project default value or workflow may
@@ -316,9 +336,8 @@ outside issue access controls, and the fixed
 `issue.edit` replaces the summary, the description, or both of one exact issue
 with the exact text you supply. It needs a separately declared `issue-edit`
 capability, distinct from `issue-update`: no existing profile gains it. Adding
-`issue-edit` to a profile is an explicitly authorized `profile add` change; like
-`comment-delete` it changes the credential identity, so log in again and set the
-project allowlist again before preparing a plan.
+`issue-edit` to a profile is an explicitly authorized `profile capabilities set`
+change (see "Changing capabilities").
 
 ```sh
 youtrack-agent-cli operator-write snapshot --kind issue.edit \
@@ -360,8 +379,8 @@ fields show them on request.
 `issue.link` adds one link between two existing issues. It needs a separately
 declared `issue-link` capability (canonical order: after `issue-edit` and
 `issue-create-user-fields`); no
-existing profile gains it, and adding it changes the credential identity, so log
-in again and set the project allowlist again before preparing a plan. Both
+existing profile gains it; add it with an explicitly authorized `profile
+capabilities set` (see "Changing capabilities"). Both
 issues' projects must be on the allowlist: a link to an issue in a project
 outside it is refused. Removing a link is `issue.unlink` (next section); the MCP
 connector's `link_issues` remains an acceptable alternative, and one operation
@@ -455,8 +474,8 @@ POSTs and never restores eligibility; a moved issue is `OPERATOR_PROJECT_CHANGED
 
 `issue.unlink` removes one existing link between two issues. It needs a separately
 declared `issue-unlink` capability (canonical rank 9, after `attachment-add`): no
-existing profile gains it, and adding it changes the credential identity, so log
-in again and set the project allowlist again before preparing a plan. Both
+existing profile gains it; add it with an explicitly authorized `profile
+capabilities set` (see "Changing capabilities"). Both
 issues' projects must be on the allowlist. Plans are v4; an older binary refuses
 these records. `capabilities` lists `issue.unlink`. The MCP connector remains an
 acceptable alternative when the profile lacks the capability or the CLI is
@@ -497,8 +516,8 @@ reopen the issue or change its resolution).
 
 `issue.tag` adds and `issue.untag` removes one tag on one exact issue. Both need
 the separately declared `issue-tag` capability (canonical rank 10, after
-`issue-unlink`); no existing profile gains it, and adding it changes the
-credential identity (log in again, set the allowlist again). The issue's project
+`issue-unlink`); no existing profile gains it (add it with an explicitly
+authorized `profile capabilities set`). The issue's project
 must be allowlisted. Plans are v4; an older binary refuses these records.
 `capabilities` lists both kinds. The MCP connector's `manage_issue_tags` remains
 an acceptable alternative when the profile lacks the capability or the CLI is
@@ -551,9 +570,8 @@ semantics of `/issues/{id}/tags/{tagId}` are unverified live.
 
 `attachment.add` uploads one local file to one exact issue. It needs a separately
 declared `attachment-add` capability, canonical rank 8 after
-`issue-link`: no existing profile gains it. Adding it to a profile
-changes the credential identity, so log in again and set the project allowlist
-again before preparing a plan. Binaries without this kind refuse such a plan or
+`issue-link`: no existing profile gains it. Add it with an explicitly authorized
+`profile capabilities set` (see "Changing capabilities"). Binaries without this kind refuse such a plan or
 profile; upgrade rather than editing files. The capability is a separate
 opt-in because it can send a local file to the YouTrack server (exfiltration
 risk); it is limited to allowlisted projects and the operator must approve the
@@ -633,9 +651,8 @@ permission; a local capability is not proof of server grants.
 
 This operation requires a separately declared `comment-delete` capability,
 canonically after `comment-add`, plus the existing exact identity-bound project
-policy. No existing profile gains deletion authority. An explicitly authorized
-capability change invalidates credential, project-policy and saved-selection
-bindings; re-authenticate and re-establish the exact grants/selection as needed.
+policy. No existing profile gains deletion authority. Add it with an explicitly
+authorized `profile capabilities set` (see "Changing capabilities").
 Feature installation never performs that setup automatically. A profile for a
 different instance or account cannot substitute for the selected target.
 

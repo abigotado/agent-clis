@@ -67,6 +67,11 @@ type Service struct {
 	// RepairCredentials is the store that may prompt the operator. Only the
 	// explicit Keychain repair flow uses it; Credentials never prompts.
 	RepairCredentials auth.CredentialAccessStore
+
+	// beforeCapabilityDefaultsUpdate is a test seam called between the
+	// saved-defaults pre-read and the locked defaults update in
+	// SetProfileCapabilities. It is nil in production.
+	beforeCapabilityDefaultsUpdate func()
 }
 
 // NewDefault creates the user-scoped production service without reading any

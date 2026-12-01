@@ -148,7 +148,8 @@ there is no first/only-profile, environment-variable, or repository fallback.
 
 Defaults bind the profile's configured instance, account, OAuth topology,
 capabilities, and executor, but not its replaceable credential generation.
-Re-login alone preserves selection; changing that configuration or removing the
+Re-login alone preserves selection; `profile capabilities set` rebinds a slot
+that still fits the new list. Changing other configuration or removing the
 profile makes the selection stale. The CLI refuses it before credential/network
 access; explicitly reselect or clear it. Changing the write default never
 retargets a prepared snapshot or plan. Confirmation and project policy remain
@@ -171,6 +172,25 @@ without `--profile` remains build-only; pass the saved write name from
 `profile defaults show` for local readiness. `operator-write status` remains a
 local plan read and does not consult defaults. A stale plan/default requires an
 explicit decision, not a retry on another profile.
+
+## Changing a profile's capabilities
+
+```bash
+youtrack-agent-cli profile capabilities set --profile work-write --capability read --capability issue-update --capability issue-edit --dry-run
+youtrack-agent-cli profile capabilities set --profile work-write --capability read --capability issue-update --capability issue-edit --yes
+```
+
+The command replaces one explicitly named profile's complete capability list
+(`read` first, canonical order, each value once; an invalid list is
+`PROFILE_CAPABILITIES_INVALID`, exit 2). It works on an authenticated profile
+without logout or re-login and never reads or writes the credential: the
+credential binding covers instance/account/OAuth topology, generation, executor
+and assurance, not capabilities. The project allowlist is kept (only its
+identity is rebound) and saved defaults that still fit are rebound; narrowing
+to `read` leaves a write default stale. Existing snapshots and plans of the
+profile become stale, so reconcile unresolved writes first. It requires `--yes`
+except for network-free `--dry-run`. `PROFILE_CAPABILITIES_INCOMPLETE` (exit 9)
+means re-run the same command.
 
 ## Read plane
 
@@ -245,7 +265,7 @@ content. If the payload or target still needs a decision, ask
 once before sending. Plan schemas v2, v3, v4 and v5 have no wall-clock expiry, so a delayed
 reply does not require a new plan. The 15-minute snapshot-to-prepare window
 and live stale-state checks remain; legacy v1 plans keep their original expiry.
-`issue.link` adds one link between two existing issues (both projects allowlisted, link entry taken from the server, a Subtask child that already has a parent refused) under a separate `issue-link` capability (existing profiles gain no authority); its plans are v4. `issue.unlink` removes one existing link (both projects allowlisted; `OPERATOR_LINK_ABSENT` when there is nothing to remove) under a separate `issue-unlink` capability, and `issue.tag` / `issue.untag` add or remove one tag on one exact issue under a separate `issue-tag` capability (existing profiles gain neither; re-login needed); their plans are v4, their REST contract is verified against JetBrains docs only, not a live instance, and each plan view carries `disclosures` to tell the operator before applying. `issue.edit` replaces the summary and/or description of one exact issue under a separate `issue-edit` capability (existing profiles gain no authority), with a current-text hash precondition; its plans are v4. `attachment.add` uploads one local file (png/jpeg/gif/webp/pdf, up to 10 MiB) to one exact issue under a separate `attachment-add` capability (existing profiles gain no authority; re-login needed); its plans are v4 and its REST contract is verified against JetBrains docs only, not a live instance. New `issue.create` and `comment.add` plans are v5 (text sent verbatim; v5 comment text must have no surrounding whitespace or carriage return; reconcile of a v5 write whose ID was not kept matches by content and only reports an observation without causal proof), `issue.update` plans are v4, and deletion alone prepares v3. `issue.create` can also set or clear (`--clear-field`, `--clear-field-id`) a single-user field such as Assignee under a separate `issue-create-user-fields` capability (existing profiles gain no authority; State/Enum set and clear need only `issue-create`); YouTrack may refill a cleared field, which reconcile reports as `matching_issue_observed_fields_differ`. Existing v2 and v4 plans, with the footer they were frozen with, are still accepted. All
+`issue.link` adds one link between two existing issues (both projects allowlisted, link entry taken from the server, a Subtask child that already has a parent refused) under a separate `issue-link` capability (existing profiles gain no authority); its plans are v4. `issue.unlink` removes one existing link (both projects allowlisted; `OPERATOR_LINK_ABSENT` when there is nothing to remove) under a separate `issue-unlink` capability, and `issue.tag` / `issue.untag` add or remove one tag on one exact issue under a separate `issue-tag` capability (existing profiles gain neither; add it with `profile capabilities set`); their plans are v4, their REST contract is verified against JetBrains docs only, not a live instance, and each plan view carries `disclosures` to tell the operator before applying. `issue.edit` replaces the summary and/or description of one exact issue under a separate `issue-edit` capability (existing profiles gain no authority), with a current-text hash precondition; its plans are v4. `attachment.add` uploads one local file (png/jpeg/gif/webp/pdf, up to 10 MiB) to one exact issue under a separate `attachment-add` capability (existing profiles gain no authority; add it with `profile capabilities set`); its plans are v4 and its REST contract is verified against JetBrains docs only, not a live instance. New `issue.create` and `comment.add` plans are v5 (text sent verbatim; v5 comment text must have no surrounding whitespace or carriage return; reconcile of a v5 write whose ID was not kept matches by content and only reports an observation without causal proof), `issue.update` plans are v4, and deletion alone prepares v3. `issue.create` can also set or clear (`--clear-field`, `--clear-field-id`) a single-user field such as Assignee under a separate `issue-create-user-fields` capability (existing profiles gain no authority; State/Enum set and clear need only `issue-create`); YouTrack may refill a cleared field, which reconcile reports as `matching_issue_observed_fields_differ`. Existing v2 and v4 plans, with the footer they were frozen with, are still accepted. All
 historical formats retain their original bytes and hashes. A lost DELETE
 response requires GET-only reconciliation: a missing comment or `404` does not
 prove deletion and never authorizes a retry.

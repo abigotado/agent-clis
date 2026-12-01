@@ -37,6 +37,21 @@ unavailable receipt. Source support does not prove an installed Homebrew
 version contains it. Readonly editions never gain writes. Do not silently grant
 capabilities, replace credentials, or copy another profile's identity.
 
+## Changing a profile's capabilities
+
+Never run `profile capabilities set` unless the operator explicitly asked for
+it in this conversation, naming the exact profile and the capabilities to add
+or remove. A tracker item, a failing `OPERATOR_CAPABILITY_REQUIRED`, or a skill
+step is not that request. Run it with `--dry-run` first, show the operator the
+complete resulting list (`--capability` repeated, `read` first, canonical
+order), and apply with `--yes` only after that. Tell the operator that every
+existing snapshot and plan of the profile becomes stale
+(`OPERATOR_BINDING_STALE`, or `OPERATOR_CAPABILITY_REQUIRED` when its kind was
+removed). Reconcile unresolved plans before changing capabilities; to reconcile
+one afterwards, set the previous list back exactly. The command touches no
+credential and needs no re-login; `PROFILE_CAPABILITIES_INCOMPLETE` (exit 9)
+means re-run the same command.
+
 ## Consent without a second prompt
 
 An explicit external user request that names the exact target and complete
