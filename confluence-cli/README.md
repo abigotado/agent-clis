@@ -41,8 +41,9 @@ After the first stable release, tagged archives and checksums are available from
 Go 1.25.13 or newer and the macOS SDK are required:
 
 ```bash
-git clone https://github.com/abigotado/confluence-cli.git
-cd confluence-cli
+git clone https://github.com/abigotado/agent-clis.git
+cd agent-clis/confluence-cli
+export GOWORK=off
 CGO_ENABLED=1 go build -o ./bin/confluence-cli ./cmd/confluence-cli
 ./bin/confluence-cli version -o json
 ./bin/confluence-cli contract -o json
