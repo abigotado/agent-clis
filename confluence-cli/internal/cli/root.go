@@ -81,7 +81,7 @@ func NewApp() *App {
 	registry, registryErr := profile.NewDefaultRegistry()
 	policies, policyErr := writepolicy.NewDefaultRegistry()
 	app := &App{
-		store: auth.KeychainStore{}, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, now: time.Now,
+		store: auth.NewDefaultNativeStore(), stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, now: time.Now,
 	}
 	if registryErr == nil {
 		app.registry = registry
