@@ -8,8 +8,12 @@ letting them assemble arbitrary Confluence REST requests. It supports named
 profiles, keeps each scoped API token in macOS Keychain, and ships one portable
 Agent Skill for both providers.
 
-Source is published at
-[`abigotado/confluence-cli`](https://github.com/abigotado/confluence-cli).
+Source now lives in the
+[`agent-clis`](https://github.com/abigotado/agent-clis/tree/main/confluence-cli)
+monorepo. Until the first monorepo release, releases and the Homebrew formula
+come from
+[`abigotado/confluence-cli`](https://github.com/abigotado/confluence-cli)
+v0.1.x.
 After the first stable release, tagged archives and checksums are available from
 [GitHub Releases](https://github.com/abigotado/confluence-cli/releases).
 

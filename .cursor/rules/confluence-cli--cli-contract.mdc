@@ -1,7 +1,7 @@
 ---
 description: confluence-cli JSON envelope, exit codes, and flag naming contract.
 alwaysApply: false
-globs: "internal/cli/**/*.go,internal/errx/**/*.go,internal/output/**/*.go"
+globs: "confluence-cli/internal/cli/**/*.go,confluence-cli/internal/errx/**/*.go,confluence-cli/internal/output/**/*.go"
 ---
 
 # Machine contract

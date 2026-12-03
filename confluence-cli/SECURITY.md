@@ -8,7 +8,7 @@ profile is a security issue.
 ## Reporting a vulnerability
 
 Report privately through GitHub:
-[Report a vulnerability](https://github.com/abigotado/confluence-cli/security/advisories/new).
+[Report a vulnerability](https://github.com/abigotado/agent-clis/security/advisories/new).
 Do not open a public issue with credential material or an exploitable path.
 
 ## Never include a credential

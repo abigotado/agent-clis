@@ -1,7 +1,7 @@
 ---
-description: confluence-cli table-driven tests and boundary mocking conventions.
+description: confluence-cli test boundaries and required cases.
 alwaysApply: false
-globs: "**/*_test.go"
+globs: "confluence-cli/**/*_test.go"
 ---
 
 # Testing

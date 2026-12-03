@@ -15,27 +15,45 @@ discover after the code is written.
 
 ## Setup
 
-Go 1.25.13 or newer — `go.mod` is the source of truth, and CI reads the version
-from it.
+`confluence-cli` is a module in the
+[`agent-clis`](https://github.com/abigotado/agent-clis) monorepo. `go.mod` is
+the source of truth for the Go version: it declares the language version and the
+`toolchain` that CI builds with.
 
 ```bash
-git clone https://github.com/abigotado/confluence-cli.git
-cd confluence-cli
-go build ./...
+git clone https://github.com/abigotado/agent-clis.git
+cd agent-clis
 .githooks/install
+cd confluence-cli
+export GOWORK=off
+go build ./...
 ```
 
-`.githooks/install` points `core.hooksPath` at `.githooks/`, so the pre-push
-hook runs the gate before anything leaves your machine. It mutates local Git
-config, which is why it is a deliberate opt-in rather than something the repo
-does to you; `.githooks/uninstall` reverses it.
+`go.work` is not committed, so build and test this module with `GOWORK=off`.
+
+`.githooks/install`, run from the repository root, points `core.hooksPath` at
+the root `.githooks/`, so the pre-push hook gates every module and the agent
+harness before anything leaves your machine. It mutates local Git config, which
+is why it is a deliberate opt-in rather than something the repo does to you;
+`.githooks/uninstall` reverses it.
 
 ## The validation gate
 
+Inside `confluence-cli/`:
+
 ```bash
-gofmt -l .        # must print nothing
+export GOWORK=off
+gofmt -l $(git ls-files '*.go')   # must print nothing
 go vet ./...
 go test -race ./...
+```
+
+On macOS, also run `CGO_ENABLED=0 go test ./...`. A change to
+`.goreleaser.yaml` or to the release-config checks needs this, from the
+repository root:
+
+```bash
+ruby .github/scripts/verify-confluence-cli-release-config_test.rb
 ```
 
 `-race` is not optional here. The Confluence client paces and retries from shared
@@ -51,25 +69,27 @@ touch as green.
 Three sets of files are generated. Hand-editing any of them fails CI with a
 message that will not explain itself, so it is worth two minutes now.
 
-**`.claude/` and `.codex/`** are compiled from `.agents/` and are git-ignored.
+**`.claude/` and `.codex/`** are compiled from the root `.agents/` and are
+git-ignored.
 Never commit them. The compiler that produces them is deliberately *not*
 vendored in this repository — it lives in a machine-local harness — so you
 cannot regenerate them and do not need to. CI only checks that they stay
 untracked. (Hook commands render with an absolute path, so a committed copy
 would bake one machine's checkout into the repository.)
 
-**`.cursor/rules/*.mdc`** are tracked mirrors of `.agents/rules/*.md` and are
+**`.cursor/rules/*.mdc`** at the repository root are tracked mirrors of the
+canonical rules (`.agents/rules/*.md` and each module's `rules/*.md`) and are
 the one generated artifact that *is* committed, because Cursor has no compile
-step. If you change a canonical rule:
+step. If you change a canonical rule, run from the repository root:
 
 ```bash
 python3 .agents/scripts/sync-rules.py
 python3 -m unittest discover -s .agents/tests -p 'test_*.py'
 ```
 
-A new rule must also be registered in the `RULES` dict in
-`.agents/scripts/sync-rules.py`. The script globs `.agents/rules/*.md`
-non-recursively and treats an unregistered or nested rule as a hard error.
+A new rule must also be registered in `.agents/scripts/sync-rules.py`: shared
+rules in `RULES`, this module's rules in `CLI_RULES["confluence-cli"]`. The
+script rejects an unregistered or nested rule.
 
 **`docs/commands.md`, `docs/contract.md`, and `assets/skills/confluence/reference/`**
 are generated from the binary itself, which is what makes the claim that the
@@ -86,16 +106,16 @@ any diff.
 ## Rules that apply to the code
 
 [`AGENTS.md`](AGENTS.md) is the entry point and routes to the scoped rules in
-`.agents/rules/`. Read the ones your change touches — they are short, and they
-exist because each one has already been broken once:
+`rules/` and in the root `.agents/rules/`. Read the ones your change touches —
+they are short, and they exist because each one has already been broken once:
 
 | Surface | Rules |
 | --- | --- |
-| Package boundaries or a new dependency | [architecture](.agents/rules/architecture.md) |
-| Exit codes, the envelope, flags, output | [architecture](.agents/rules/architecture.md), [CLI contract](.agents/rules/cli-contract.md) |
-| Any Go code | [Go style](.agents/rules/go-style.md) |
-| Any behavior change | [testing](.agents/rules/testing.md) |
-| Credentials, auth, requests, logging, errors | [secrets](.agents/rules/secrets.md) |
+| Package boundaries or a new dependency | [architecture](rules/architecture.md) |
+| Exit codes, the envelope, flags, output | [architecture](rules/architecture.md), [CLI contract](rules/cli-contract.md) |
+| Any Go code | [Go style](../.agents/rules/go-style.md) |
+| Any behavior change | [testing](rules/testing.md) |
+| Credentials, auth, requests, logging, errors | [secrets](rules/secrets.md) |
 
 Three that catch most first pull requests:
 
@@ -160,14 +180,26 @@ token may have leaked.
 
 ## What CI enforces
 
-| Workflow | Check | Enforces |
-| --- | --- | --- |
-| `go` | Build and test | `gofmt`, `go vet`, `go build`, `go test -race` on Linux/macOS, `go test -count=1` on Windows, `actionlint` with shellcheck over `.github/workflows`, and that `go generate` produces no diff |
-| `agent harness` | Harness consistency | `.claude/`/`.codex/` stay untracked, Cursor mirrors are in sync, harness unit tests pass |
+The root workflow `.github/workflows/ci.yaml` runs these jobs:
 
-Both are required to merge into `main`. If you contribute from a fork, the
-first run waits for a maintainer to approve the workflow — that is GitHub's
-default for new contributors, not a problem with your pull request.
+| Job | Enforces |
+| --- | --- |
+| `confluence` | on Linux, macOS, and Windows: the toolchain matches `go.mod`, `gofmt`, `go vet`, `go mod verify`, `go build`, tests (`-race` on Linux/macOS, `-count=1` on Windows), and that `go generate` produces no diff; `govulncheck` and the release version ldflags on Linux; the credential backend build modes and CGO-disabled tests on macOS |
+| `confluence-windows` | the Windows skill-mutation fail-closed test under `-race`, and the Windows build |
+| `repo` | repository-wide checks, including workflow linting, the agent harness, and the release-config test |
+
+The required check is `ci-ok`, which fails if any job it needs fails. If you
+contribute from a fork, the first run waits for a maintainer to approve the
+workflow — that is GitHub's default for new contributors, not a problem with your
+pull request.
+
+## Releasing
+
+This monorepo cannot release `confluence-cli` yet: no workflow here publishes
+it, and CI does not run GoReleaser on its config. A later release pull request
+adds that. Until then, releases and the Homebrew formula stay at
+[`abigotado/confluence-cli`](https://github.com/abigotado/confluence-cli)
+(v0.1.x). Do not create a root `v*` tag.
 
 ## License
 

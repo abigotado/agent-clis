@@ -1,6 +1,7 @@
 ---
 description: confluence-cli package boundaries and dependency direction.
-alwaysApply: true
+alwaysApply: false
+globs: "confluence-cli/**"
 ---
 
 # Architecture
