@@ -1,4 +1,4 @@
-name: Bug report
+name: confluence-cli bug report
 description: The binary does something it should not, or reports it wrongly.
 labels: ["bug"]
 body:

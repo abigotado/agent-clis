@@ -1,4 +1,4 @@
-name: Feature or command proposal
+name: confluence-cli feature or command proposal
 description: Something the command surface cannot express today.
 labels: ["enhancement"]
 body:
@@ -9,7 +9,7 @@ body:
         command is easier to agree on before it is written than after. Contract
         changes — renamed flags, new exit codes, changed envelope fields — are
         discussed here first; see
-        [CONTRIBUTING.md](https://github.com/abigotado/confluence-cli/blob/main/CONTRIBUTING.md#contract-changes).
+        [CONTRIBUTING.md](https://github.com/abigotado/agent-clis/blob/main/confluence-cli/CONTRIBUTING.md#contract-changes).
 
   - type: textarea
     id: problem

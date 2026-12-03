@@ -9,6 +9,9 @@
 /youtrack-agent-cli/youtrack-agent-cli
 /youtrack-agent-cli/dist/
 /youtrack-agent-cli/bin/
+/confluence-cli/confluence-cli
+/confluence-cli/dist/
+/confluence-cli/bin/
 /bin/
 /dist/
 *.test
@@ -20,6 +23,9 @@ coverage.out
 /reports/.artifacts/
 /reports/.history/
 /reports/security_audit.json
+/confluence-cli/reports/.artifacts/
+/confluence-cli/reports/.history/
+/confluence-cli/reports/security_audit.json
 
 # A workspace is local: every module builds with GOWORK=off.
 /go.work

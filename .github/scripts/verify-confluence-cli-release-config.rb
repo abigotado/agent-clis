@@ -3,7 +3,7 @@
 require "yaml"
 
 path = ARGV.fetch(0) do
-  warn "usage: verify-portable-release-policy.rb PATH"
+  warn "usage: verify-confluence-cli-release-config.rb PATH"
   exit 2
 end
 
@@ -46,7 +46,7 @@ else
   errors << "build must disable cgo" unless Array(build["env"]).include?("CGO_ENABLED=0")
   errors << "build must not override the platform matrix with targets" unless Array(build["targets"]).empty?
 
-  release_prefix = "github.com/abigotado/confluence-cli/internal/cli.release"
+  release_prefix = "github.com/abigotado/agent-clis/confluence-cli/internal/cli.release"
   expected_release_ldflags = {
     "#{release_prefix}Version" => "v{{ .Version }}",
     "#{release_prefix}Commit" => "{{ .FullCommit }}",

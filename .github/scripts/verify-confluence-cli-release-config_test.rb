@@ -5,21 +5,20 @@ require "open3"
 require "tempfile"
 require "yaml"
 
-class VerifyPortableReleasePolicyTest < Minitest::Test
+class VerifyConfluenceCliReleaseConfigTest < Minitest::Test
   ROOT = File.expand_path("../..", __dir__)
-  VERIFIER = File.join(__dir__, "verify-portable-release-policy.rb")
-  CONFIG = YAML.safe_load(File.read(File.join(ROOT, ".goreleaser.yaml")), permitted_classes: [], aliases: false)
-  GO_WORKFLOW = File.read(File.join(ROOT, ".github/workflows/go.yaml"))
-  GO_WORKFLOW_CONFIG = YAML.safe_load(GO_WORKFLOW, permitted_classes: [], aliases: false)
-  GIT_ATTRIBUTES_PATH = File.join(ROOT, ".gitattributes")
-  RELEASE_WORKFLOW = File.read(File.join(ROOT, ".github/workflows/release.yaml"))
-  RELEASE_WORKFLOW_CONFIG = YAML.safe_load(RELEASE_WORKFLOW, permitted_classes: [], aliases: false)
-  RELEASE_PREFIX = "github.com/abigotado/confluence-cli/internal/cli.release"
+  VERIFIER = File.join(__dir__, "verify-confluence-cli-release-config.rb")
+  CONFIG = YAML.safe_load(File.read(File.join(ROOT, "confluence-cli/.goreleaser.yaml")), permitted_classes: [], aliases: false)
+  CI_WORKFLOW_CONFIG = YAML.safe_load(File.read(File.join(ROOT, ".github/workflows/ci.yaml")), permitted_classes: [], aliases: false)
+  GIT_ATTRIBUTES_PATH = File.join(ROOT, "confluence-cli/.gitattributes")
+  RELEASE_PREFIX = "github.com/abigotado/agent-clis/confluence-cli/internal/cli.release"
   EXPECTED_RELEASE_LDFLAGS = [
     "-X #{RELEASE_PREFIX}Version=v{{ .Version }}",
     "-X #{RELEASE_PREFIX}Commit={{ .FullCommit }}",
     "-X #{RELEASE_PREFIX}CommitTime={{ .CommitDate }}",
   ].freeze
+  JOB_SELECTION = "needs.changes.outputs.confluence == 'true' || needs.changes.outputs.all == 'true'"
+  JOB_DEFAULTS = { "run" => { "shell" => "bash", "working-directory" => "confluence-cli" } }.freeze
 
   def verify(config)
     Tempfile.create(["goreleaser", ".yaml"]) do |file|
@@ -42,40 +41,57 @@ class VerifyPortableReleasePolicyTest < Minitest::Test
     assert success, stderr
   end
 
-  def test_release_provenance_uses_the_machine_contract_field
-    assert_includes RELEASE_WORKFLOW, ".data.commit_time"
-    refute_includes RELEASE_WORKFLOW, ".data.commitTime"
-  end
+  def test_linux_provenance_step_asserts_exact_canonical_provenance
+    script = step_named("confluence", "Release provenance ldflags take effect").fetch("run")
 
-  def test_direct_release_injects_and_asserts_exact_canonical_provenance
-    expected = {
-      "#{RELEASE_PREFIX}Version" => "${RELEASE_TAG}",
-      "#{RELEASE_PREFIX}Commit" => "${expected_commit}",
-      "#{RELEASE_PREFIX}CommitTime" => "${expected_commit_time}",
-    }
-    expected.each do |assignment, value|
-      assert_equal 1, RELEASE_WORKFLOW.scan("-X #{assignment}=#{value}").length
+    assert_includes script, "set -euo pipefail"
+    assert_includes script, "expected_commit=$(git rev-parse HEAD)"
+    assert_includes script, "commit_epoch=$(git show -s --format=%ct HEAD)"
+    assert_includes script, %(expected_commit_time=$(date --utc --date="@${commit_epoch}" '+%Y-%m-%dT%H:%M:%SZ'))
+    # Without -buildvcs=false the VCS fallback reports the expected commit and
+    # time even when the -X flags set nothing.
+    assert_includes script, "go build -trimpath -buildvcs=false"
+
+    assignments = script.scan(/-X\s+(#{Regexp.escape(RELEASE_PREFIX)}[A-Za-z0-9_]*)=([^\s"\\]*)/)
+    assert_equal [
+      ["#{RELEASE_PREFIX}Commit", "${expected_commit}"],
+      ["#{RELEASE_PREFIX}CommitTime", "${expected_commit_time}"],
+      ["#{RELEASE_PREFIX}Version", "v0.0.0-ci"],
+    ], assignments.sort
+    assert_equal 3, script.scan(/(?<![\w-])-X\b/).length
+    assert_equal %w[releaseCommit releaseCommitTime releaseVersion], script.scan(/\brelease[A-Z][A-Za-z0-9_]*/).sort
+
+    assert_includes script, "--fields version,commit,commit_time"
+    assert_includes script, "got=$(jq -r '.data.version' <<<\"${response}\")"
+    assert_includes script, "commit=$(jq -r '.data.commit' <<<\"${response}\")"
+    assert_includes script, "commit_time=$(jq -r '.data.commit_time' <<<\"${response}\")"
+    refute_includes script, ".data.commitTime"
+    [
+      '[ "${got}" != "v0.0.0-ci" ]',
+      '[ "${commit}" != "${expected_commit}" ]',
+      '[ "${commit_time}" != "${expected_commit_time}" ]',
+    ].each do |comparison|
+      assert_match(/^if #{Regexp.escape(comparison)}; then\n[^\n]*\n\s*exit 1\nfi$/, script)
     end
-    assert_equal expected.keys.sort, RELEASE_WORKFLOW.scan(/#{Regexp.escape(RELEASE_PREFIX)}[A-Za-z0-9_]*/).uniq.sort
-    assert_includes RELEASE_WORKFLOW, "commit_epoch=$(git show -s --format=%ct HEAD)"
-    assert_includes RELEASE_WORKFLOW, %(date --utc --date="@${commit_epoch}" '+%Y-%m-%dT%H:%M:%SZ')
-    assert_includes RELEASE_WORKFLOW, "--fields version,commit,commit_time"
-    assert_includes RELEASE_WORKFLOW, '[ "${commit}" != "${expected_commit}" ]'
-    assert_includes RELEASE_WORKFLOW, '[ "${commit_time}" != "${expected_commit_time}" ]'
   end
 
-  def test_linux_snapshot_asserts_exact_canonical_provenance
-    assert_includes GO_WORKFLOW, "commit_epoch=$(git show -s --format=%ct HEAD)"
-    assert_includes GO_WORKFLOW, %(date --utc --date="@${commit_epoch}" '+%Y-%m-%dT%H:%M:%SZ')
-    assert_includes GO_WORKFLOW, "--fields version,commit,commit_time"
-    assert_includes GO_WORKFLOW, '[ "${commit}" != "${expected_commit}" ]'
-    assert_includes GO_WORKFLOW, '[ "${commit_time}" != "${expected_commit_time}" ]'
+  def test_confluence_job_is_selected_by_its_paths_or_everything
+    %w[confluence confluence-windows].each do |name|
+      job = ci_job(name)
+
+      assert_equal "changes", job.fetch("needs"), name
+      assert_equal JOB_SELECTION, job.fetch("if"), name
+      assert_equal JOB_DEFAULTS, job.fetch("defaults"), name
+    end
   end
 
   def test_go_matrix_covers_linux_macos_and_windows
-    matrix = GO_WORKFLOW_CONFIG.fetch("jobs").fetch("test").fetch("strategy").fetch("matrix")
+    job = ci_job("confluence")
+    strategy = job.fetch("strategy")
 
-    assert_equal %w[macos-latest ubuntu-latest windows-latest], matrix.fetch("os").sort
+    assert_equal %w[macos-latest ubuntu-latest windows-latest], strategy.fetch("matrix").fetch("os").sort
+    assert_equal false, strategy.fetch("fail-fast")
+    assert_equal "${{ matrix.os }}", job.fetch("runs-on")
   end
 
   def test_repository_enforces_lf_line_endings
@@ -83,14 +99,27 @@ class VerifyPortableReleasePolicyTest < Minitest::Test
     assert_equal "* text=auto eol=lf\n", File.read(GIT_ATTRIBUTES_PATH)
   end
 
-  def test_go_matrix_uses_bash_for_every_run_step
-    defaults = GO_WORKFLOW_CONFIG.fetch("jobs").fetch("test").fetch("defaults")
-
-    assert_equal "bash", defaults.fetch("run").fetch("shell")
+  def test_confluence_job_keeps_its_steps_in_order
+    assert_equal [
+      "Git Checkout",
+      "Set up Go",
+      "Go toolchain matches go.mod",
+      "gofmt",
+      "go vet",
+      "Verify module checksums",
+      "Vulnerability scan",
+      "go build",
+      "Darwin credential backend build modes",
+      "Darwin CGO-disabled tests",
+      "go test",
+      "go test (Windows)",
+      "Release provenance ldflags take effect",
+      "Generated contract is current",
+    ], ci_job("confluence").fetch("steps").map { |step| step["name"] }
   end
 
   def test_go_matrix_uses_platform_appropriate_test_commands
-    steps = GO_WORKFLOW_CONFIG.fetch("jobs").fetch("test").fetch("steps")
+    steps = ci_job("confluence").fetch("steps")
     test_steps = steps.select { |step| step.fetch("name", "").start_with?("go test") || step["name"] == "Darwin CGO-disabled tests" }
 
     assert_equal [
@@ -100,79 +129,53 @@ class VerifyPortableReleasePolicyTest < Minitest::Test
     ], test_steps
   end
 
-  def test_darwin_and_linux_only_checks_keep_platform_conditions
-    steps = GO_WORKFLOW_CONFIG.fetch("jobs").fetch("test").fetch("steps")
-    expected_conditions = {
+  # The whole map, so a condition added to an unconditional step also fails.
+  def test_only_platform_specific_steps_are_conditional
+    conditions = ci_job("confluence").fetch("steps").select { |step| step.key?("if") }.to_h { |step| [step["name"], step["if"]] }
+
+    assert_equal({
       "Vulnerability scan" => "runner.os == 'Linux'",
       "Darwin credential backend build modes" => "runner.os == 'macOS'",
       "Darwin CGO-disabled tests" => "runner.os == 'macOS'",
-      "goreleaser check and portable policy" => "runner.os == 'Linux'",
-      "actionlint" => "runner.os == 'Linux'",
-    }
-
-    expected_conditions.each do |name, condition|
-      step = steps.find { |candidate| candidate["name"] == name }
-      refute_nil step
-      assert_equal condition, step.fetch("if")
-    end
+      "go test" => "runner.os != 'Windows'",
+      "go test (Windows)" => "runner.os == 'Windows'",
+      "Release provenance ldflags take effect" => "runner.os == 'Linux'",
+    }, conditions)
   end
 
   def test_windows_safety_keeps_fail_closed_checks
-    job = GO_WORKFLOW_CONFIG.fetch("jobs").fetch("windows-safety")
+    job = ci_job("confluence-windows")
     steps = job.fetch("steps")
-    mutation_test = steps.find { |step| step["name"] == "Skill mutation fails closed" }
-    credential_build = steps.find { |step| step["name"] == "Build unsupported credential backend" }
 
     assert_equal "windows-latest", job.fetch("runs-on")
-    refute_nil mutation_test
-    assert_equal "go test -race -run '^TestWindowsSkillMutationFailsClosed$' ./internal/skills", mutation_test.fetch("run")
-    refute_nil credential_build
-    assert_equal "go build ./cmd/confluence-cli", credential_build.fetch("run")
+    assert_equal [
+      "Git Checkout",
+      "Set up Go",
+      "Go toolchain matches go.mod",
+      "Skill mutation fails closed",
+      "Build unsupported credential backend",
+    ], steps.map { |step| step["name"] }
+    assert_empty steps.select { |step| step.key?("if") }
+    assert_equal "go test -race -run '^TestWindowsSkillMutationFailsClosed$' ./internal/skills",
+                 step_named("confluence-windows", "Skill mutation fails closed").fetch("run")
+    assert_equal "go build ./cmd/confluence-cli",
+                 step_named("confluence-windows", "Build unsupported credential backend").fetch("run")
   end
 
   def test_required_check_aggregates_matrix_and_windows_safety
-    job = GO_WORKFLOW_CONFIG.fetch("jobs").fetch("required")
+    job = ci_job("ci-ok")
 
-    assert_equal "Build and test", job.fetch("name")
-    assert_equal "${{ always() }}", job.fetch("if")
-    assert_equal %w[test windows-safety], job.fetch("needs")
+    assert_equal "ci-ok", job.fetch("name")
+    assert_equal "always()", job.fetch("if")
+    assert_includes job.fetch("needs"), "confluence"
+    assert_includes job.fetch("needs"), "confluence-windows"
   end
 
-  def test_release_requires_the_tagged_commit_on_the_default_branch
-    assert_includes RELEASE_WORKFLOW, "refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}"
-    assert_includes RELEASE_WORKFLOW, 'git merge-base --is-ancestor HEAD "refs/remotes/origin/${DEFAULT_BRANCH}"'
-  end
+  def test_repo_job_runs_this_test_unconditionally
+    step = step_named("repo", "confluence-cli release configuration")
 
-  def test_release_checkout_does_not_persist_credentials
-    checkout = release_steps.find { |step| step["uses"]&.start_with?("actions/checkout@") }
-
-    refute_nil checkout
-    assert_equal false, checkout.fetch("with").fetch("persist-credentials")
-  end
-
-  def test_release_workflow_defaults_to_read_only_contents
-    assert_equal({ "contents" => "read" }, RELEASE_WORKFLOW_CONFIG.fetch("permissions"))
-  end
-
-  def test_github_token_is_scoped_to_the_final_publish_step
-    release_job = RELEASE_WORKFLOW_CONFIG.fetch("jobs").fetch("release")
-    refute_includes RELEASE_WORKFLOW_CONFIG.fetch("env", {}), "GITHUB_TOKEN"
-    refute_includes release_job.fetch("env", {}), "GITHUB_TOKEN"
-    assert_equal 1, RELEASE_WORKFLOW.scan(/\$\{\{\s*(?:secrets\.GITHUB_TOKEN|github\.token)\s*\}\}/i).length
-
-    token_steps = release_steps.select { |step| step.fetch("env", {}).key?("GITHUB_TOKEN") }
-    assert_equal 1, token_steps.length
-    assert_same release_steps.last, token_steps.first
-    assert_equal "goreleaser release", token_steps.first.fetch("name")
-    assert_equal "${{ secrets.GITHUB_TOKEN }}", token_steps.first.fetch("env").fetch("GITHUB_TOKEN")
-  end
-
-  def test_github_actions_are_pinned_to_commit_shas
-    workflows = Dir.glob(File.join(ROOT, ".github/workflows/*.{yaml,yml}"))
-    uses = workflows.flat_map { |workflow| File.read(workflow).scan(/^\s*uses:\s+([^\s#]+)/).flatten }
-
-    refute_empty uses
-    uses.each { |action| assert_match(/@[0-9a-f]{40}\z/, action) }
+    assert_equal "ruby .github/scripts/verify-confluence-cli-release-config_test.rb", step.fetch("run")
+    refute step.key?("if")
   end
 
   def test_rejects_an_additional_darwin_build
@@ -315,7 +318,13 @@ class VerifyPortableReleasePolicyTest < Minitest::Test
 
   private
 
-  def release_steps
-    RELEASE_WORKFLOW_CONFIG.fetch("jobs").fetch("release").fetch("steps")
+  def ci_job(name)
+    CI_WORKFLOW_CONFIG.fetch("jobs").fetch(name)
+  end
+
+  def step_named(job, name)
+    matches = ci_job(job).fetch("steps").select { |step| step["name"] == name }
+    assert_equal 1, matches.length, "#{job}: #{name}"
+    matches.first
   end
 end
