@@ -224,6 +224,13 @@ func usageArgs(validator cobra.PositionalArgs) cobra.PositionalArgs {
 	}
 }
 
+const (
+	credentialStoreSandboxHint      = "stop and ask the operator to run this outside the sandbox; do not change a sandbox policy yourself; do not re-authenticate"
+	credentialStoreWriteRefusedHint = "the credential store refused the write; run 'confluence-cli auth status --profile %s' and report the failure to the operator; do not re-authenticate"
+	loginCommandHint                = "'confluence-cli auth login --profile %s --site <site> --email <email> --capability <capability> --token-stdin --yes' with the profile's own values (see 'confluence-cli auth list')"
+	reloginHint                     = "re-run " + loginCommandHint + " and a new API token, then revoke the old token"
+)
+
 func translateLocal(err error, name string) error {
 	if err == nil {
 		return nil
@@ -233,8 +240,32 @@ func translateLocal(err error, name string) error {
 		return err
 	}
 	switch {
+	case errors.Is(err, auth.ErrLoginIncomplete):
+		return errx.Auth("LOGIN_INCOMPLETE", "login replaced the unreadable credential for profile %q but could not save profile metadata; the previous credential is now absent; the new one may remain without matching profile metadata", name).
+			WithHint("re-run "+loginCommandHint, name)
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return errx.Translate(err)
+	// The store-failure rows come before the others: an error that carries both
+	// a store failure and ErrNotFound must never read as a missing credential.
+	case errors.Is(err, auth.ErrCredentialStoreWriteRefused):
+		// Before the plain unavailable row: the sentinel wraps it, and this
+		// failure carries no sandbox evidence.
+		return errx.Permission("CREDENTIAL_STORE_UNAVAILABLE", "the native credential store refused the write").
+			WithHint(credentialStoreWriteRefusedHint, name)
+	case errors.Is(err, auth.ErrCredentialStoreUnavailable):
+		return errx.Permission("CREDENTIAL_STORE_UNAVAILABLE", "the native credential store is unavailable in this environment").
+			WithHint(credentialStoreSandboxHint)
+	case errors.Is(err, auth.ErrCredentialStoreReadOnly):
+		return errx.Permission("CREDENTIAL_STORE_READ_ONLY", "the native credential store is read-only in this environment").
+			WithHint(credentialStoreSandboxHint)
+	case errors.Is(err, auth.ErrCredentialStoreWriteDenied):
+		return errx.Permission("CREDENTIAL_STORE_WRITE_DENIED", "the native credential store denied the write for profile %q", name).
+			WithHint("remove the confluence-cli item for profile %s in Keychain Access, then run 'confluence-cli auth login' again", name)
+	case errors.Is(err, auth.ErrCredentialStoreContended):
+		return errx.Conflict("CREDENTIAL_STORE_CONTENDED", "another process replaced the stored credential for profile %q", name).
+			WithHint("another process replaced the stored credential; run 'confluence-cli auth login' again only after checking which process wrote it")
+	case errors.Is(err, auth.ErrCredentialStoreInternal):
+		return errx.Internal("the native credential store rejected an internal request")
 	case errors.Is(err, profile.ErrProfileRequired):
 		return errx.ProfileRequired()
 	case errors.Is(err, profile.ErrInvalidProfile):
@@ -254,7 +285,10 @@ func translateLocal(err error, name string) error {
 		return errx.Auth("KEYCHAIN_UNSUPPORTED", "this build has no supported native macOS credential store")
 	case errors.Is(err, auth.ErrKeychainMigrationRequired):
 		return errx.Auth("KEYCHAIN_MIGRATION_REQUIRED", "stored Keychain access for profile %q requires migration", name).
-			WithHint("run 'confluence-cli auth migrate-keychain --profile %s --yes'", name)
+			WithHint(reloginHint, name)
+	case errors.Is(err, auth.ErrKeychainMigrationRetired):
+		return errx.Auth("KEYCHAIN_MIGRATION_RETIRED", "Keychain access migration is retired and changed nothing for profile %q", name).
+			WithHint(reloginHint, name)
 	case errors.Is(err, auth.ErrInteractionNotAllowed):
 		return errx.Auth("KEYCHAIN_INTERACTION_REQUIRED", "Keychain access for profile %q requires user interaction", name)
 	case errors.Is(err, auth.ErrKeychainEntryNotFound):
