@@ -18,7 +18,8 @@ discover after the code is written.
 `confluence-cli` is a module in the
 [`agent-clis`](https://github.com/abigotado/agent-clis) monorepo. `go.mod` is
 the source of truth for the Go version: it declares the language version and the
-`toolchain` that CI builds with.
+`toolchain` that CI builds with. The language version floor is Go 1.26, which
+`core` requires.
 
 ```bash
 git clone https://github.com/abigotado/agent-clis.git
@@ -150,7 +151,8 @@ Two specifics worth knowing before you write the code:
 Every behavior change needs a test that fails without the change.
 
 Test at boundaries, not internals: `net/http/httptest` for HTTP, an injected
-fake `CredentialStore` for Keychain behavior, `t.TempDir()` for the filesystem,
+fake `CredentialStore` for command and transaction behavior, `core`'s
+`secretstoretest.Memory` for the native adapter, `t.TempDir()` for the filesystem,
 and `t.Setenv()` for the environment. Tests never reach Confluence Cloud, the
 real OS Keychain, or the developer's home directory.
 
@@ -197,7 +199,8 @@ pull request.
 
 This monorepo cannot release `confluence-cli` yet: no workflow here publishes
 it, and CI does not run GoReleaser on its config. A later release pull request
-adds that. Until then, releases and the Homebrew formula stay at
+adds that. `.goreleaser.yaml` already declares the full darwin build, which needs
+a macOS runner and local signing, but nothing runs it yet. Until then, releases and the Homebrew formula stay at
 [`abigotado/confluence-cli`](https://github.com/abigotado/confluence-cli)
 (v0.1.x). Do not create a root `v*` tag.
 

@@ -119,6 +119,21 @@ Two hazards that are easy to reintroduce:
 - **Cobra returns a bare `1` on flag-parse errors** unless the root command sets
   `SilenceUsage` and a `SetFlagErrorFunc` that routes through `errx`.
 
+## Credential store codes
+
+New granularity here is `error.code`, never a new exit code. A store that cannot
+be used must never read as a missing or expired credential.
+
+| `error.code` | Exit |
+| --- | ---: |
+| `KEYCHAIN_MIGRATION_REQUIRED`, `KEYCHAIN_MIGRATION_RETIRED`, `KEYCHAIN_MIGRATION_CANCELED`, `KEYCHAIN_INTERACTION_REQUIRED`, `KEYCHAIN_UNSUPPORTED`, `CREDENTIAL_NOT_FOUND`, `LOGIN_INCOMPLETE` | 5 |
+| `CREDENTIAL_STORE_UNAVAILABLE`, `CREDENTIAL_STORE_READ_ONLY`, `CREDENTIAL_STORE_WRITE_DENIED` | 8 |
+| `CREDENTIAL_STORE_CONTENDED` | 9 |
+
+`auth migrate-keychain` stays accepted with `--yes` and `--dry-run` and always
+refuses. `KEYCHAIN_MIGRATION_UNAVAILABLE`, `KEYCHAIN_MIGRATION_BLOCKED` and
+`KEYCHAIN_ENTRY_NOT_FOUND` were removed; do not reuse those names.
+
 ## Flags
 
 - Names, shorthands, and defaults are contract. A rename ships with a hidden

@@ -15,7 +15,8 @@ Never bypass the CLI with REST, curl, browser automation, another CLI, or direct
 Keychain access. Never run `security`, inspect token-bearing environment
 variables, print request headers, or ask the user to paste a token into chat.
 When authentication is missing, ask the user to run `confluence-cli auth login`
-locally with `--token-stdin`.
+locally with `--token-stdin`. Never run `auth migrate-keychain`: it is retired
+and always fails.
 
 ## Required profile
 
@@ -186,6 +187,32 @@ The confirmed command preflights identity and sends one mutation attempt. Use
 the ordered parser above for every result. Reconcile an unknown outcome by
 reading the page ID, space, title, parent, version, and content before asking the
 user what to do next.
+
+## Credential store errors
+
+Do not run `auth login` or `auth logout` yourself to repair these, and never
+delete a Keychain item. Stop and tell the user what to do. A "login" below means
+`auth login` run by the user with the profile's own `--site`, `--email` and
+`--capability` (see `auth list`), `--token-stdin --yes`.
+
+- `KEYCHAIN_MIGRATION_REQUIRED` or `KEYCHAIN_MIGRATION_RETIRED` (exit 5): ask the
+  user to log in with a new API token, then revoke the old token. A page-write
+  profile also needs its space allowlist set again.
+- `LOGIN_INCOMPLETE` (5): the old credential is gone. Ask the user to log in
+  again.
+- `KEYCHAIN_INTERACTION_REQUIRED` (5): ask the user to make the keychain usable,
+  for example by unlocking it. Logging in again is not the first step, whatever
+  the generic hint says.
+- `KEYCHAIN_UNSUPPORTED` (5): this build cannot store credentials. Report it; a
+  cgo-enabled macOS build is required.
+- `CREDENTIAL_STORE_UNAVAILABLE` or `CREDENTIAL_STORE_READ_ONLY` (8): follow
+  `hint`. For a sandbox hint, ask the user to run the command outside the sandbox
+  and do not change a sandbox policy yourself. For a refused write, run
+  `auth status --profile NAME` and report the failure. Do not re-authenticate.
+- `CREDENTIAL_STORE_WRITE_DENIED` (8): ask the user to remove the profile's
+  `confluence-cli` item in Keychain Access, then log in.
+- `CREDENTIAL_STORE_CONTENDED` (9): another process replaced the item. Do not
+  retry the login; ask the user to check which process wrote it first.
 
 ## Recovery
 

@@ -12,8 +12,8 @@
 # release pull request, which also adapts this file to the prefixed
 # confluence-cli/vX.Y.Z tags.
 #
-# A source-building Homebrew Formula is added separately after each stable tag
-# exists and its source archive can be pinned by SHA-256.
+# Until the first signed monorepo release the Homebrew Formula builds the old
+# repository's source; after it, the Formula installs the signed binaries.
 version: 2
 
 project_name: confluence-cli
