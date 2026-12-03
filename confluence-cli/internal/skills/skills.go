@@ -19,9 +19,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/abigotado/confluence-cli/assets"
-	"github.com/abigotado/confluence-cli/internal/errx"
-	"github.com/abigotado/confluence-cli/internal/lockfile"
+	"github.com/abigotado/agent-clis/confluence-cli/assets"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/errx"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/lockfile"
 )
 
 const (

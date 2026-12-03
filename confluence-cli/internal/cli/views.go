@@ -3,8 +3,8 @@ package cli
 import (
 	"time"
 
-	"github.com/abigotado/confluence-cli/internal/output"
-	"github.com/abigotado/confluence-cli/internal/profile"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/output"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/profile"
 )
 
 type profileView struct {

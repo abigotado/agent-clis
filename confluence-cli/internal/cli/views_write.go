@@ -3,8 +3,8 @@ package cli
 import (
 	"strconv"
 
-	"github.com/abigotado/confluence-cli/internal/output"
-	"github.com/abigotado/confluence-cli/internal/writepolicy"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/output"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/writepolicy"
 )
 
 type writePolicyView struct {

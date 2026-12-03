@@ -4,7 +4,7 @@ import (
 	"runtime/debug"
 	"testing"
 
-	"github.com/abigotado/confluence-cli/internal/errx"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/errx"
 )
 
 func TestBuildVersionPrecedenceAndVCSStamp(t *testing.T) {

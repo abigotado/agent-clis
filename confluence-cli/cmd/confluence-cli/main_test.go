@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/abigotado/confluence-cli/internal/errx"
-	"github.com/abigotado/confluence-cli/internal/output"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/errx"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/output"
 )
 
 func TestRunWithRecoveryMapsPanicToInternalEnvelope(t *testing.T) {

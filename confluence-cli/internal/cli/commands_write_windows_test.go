@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/abigotado/confluence-cli/internal/errx"
-	"github.com/abigotado/confluence-cli/internal/writepolicy"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/errx"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/writepolicy"
 )
 
 func TestAllowSpacesSetFailsClosedWithoutCrossingCredentialOrNetworkBoundaries(t *testing.T) {

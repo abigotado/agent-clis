@@ -8,7 +8,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/abigotado/confluence-cli/internal/errx"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/errx"
 )
 
 func TestWindowsSkillMutationFailsClosed(t *testing.T) {

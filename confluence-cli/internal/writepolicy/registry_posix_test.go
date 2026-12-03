@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/abigotado/confluence-cli/internal/lockfile"
-	"github.com/abigotado/confluence-cli/internal/profile"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/lockfile"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/profile"
 )
 
 func TestRegistryPersistsStrictIdentityBoundPolicy(t *testing.T) {

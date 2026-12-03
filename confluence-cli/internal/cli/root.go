@@ -13,12 +13,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/abigotado/confluence-cli/internal/auth"
-	"github.com/abigotado/confluence-cli/internal/confluence"
-	"github.com/abigotado/confluence-cli/internal/errx"
-	"github.com/abigotado/confluence-cli/internal/output"
-	"github.com/abigotado/confluence-cli/internal/profile"
-	"github.com/abigotado/confluence-cli/internal/writepolicy"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/auth"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/confluence"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/errx"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/output"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/profile"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/writepolicy"
 	"github.com/spf13/cobra"
 )
 
@@ -98,7 +98,7 @@ func NewApp() *App {
 	return app
 }
 
-//go:generate go run github.com/abigotado/confluence-cli/tools/gencommands
+//go:generate go run github.com/abigotado/agent-clis/confluence-cli/tools/gencommands
 
 // NewRootCommand assembles the public command surface.
 func (a *App) NewRootCommand() *cobra.Command {

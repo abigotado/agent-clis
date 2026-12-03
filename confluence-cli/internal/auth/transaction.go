@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/abigotado/confluence-cli/internal/profile"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/profile"
 )
 
 const compensationTimeout = 3 * time.Second

@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-const module = "github.com/abigotado/confluence-cli"
+const module = "github.com/abigotado/agent-clis/confluence-cli"
 
 func dependencies(t *testing.T, pkg string) []string {
 	t.Helper()

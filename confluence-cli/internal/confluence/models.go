@@ -3,7 +3,7 @@ package confluence
 import (
 	"encoding/json"
 
-	"github.com/abigotado/confluence-cli/internal/output"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/output"
 )
 
 // Links is the bounded subset of Confluence navigation metadata used by the

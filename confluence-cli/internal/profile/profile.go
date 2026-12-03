@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/abigotado/confluence-cli/internal/atlassian"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/atlassian"
 )
 
 const (

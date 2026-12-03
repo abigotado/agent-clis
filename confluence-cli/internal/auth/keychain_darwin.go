@@ -174,7 +174,7 @@ import (
 	"fmt"
 	"unsafe"
 
-	"github.com/abigotado/confluence-cli/internal/profile"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/profile"
 )
 
 const (

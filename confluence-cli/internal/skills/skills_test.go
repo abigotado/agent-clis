@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/abigotado/confluence-cli/internal/errx"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/errx"
 )
 
 func TestEmbeddedPayloadMatchesSourceAndProviders(t *testing.T) {

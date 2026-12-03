@@ -2,7 +2,7 @@
 
 package skills
 
-import "github.com/abigotado/confluence-cli/internal/errx"
+import "github.com/abigotado/agent-clis/confluence-cli/internal/errx"
 
 func requireSkillMutationSupported() error {
 	return &errx.Error{

@@ -28,9 +28,9 @@ builds:
     # `go install` builds still use their embedded module/VCS information.
     ldflags:
       - -s -w
-      - -X github.com/abigotado/confluence-cli/internal/cli.releaseVersion=v{{ .Version }}
-      - -X github.com/abigotado/confluence-cli/internal/cli.releaseCommit={{ .FullCommit }}
-      - -X github.com/abigotado/confluence-cli/internal/cli.releaseCommitTime={{ .CommitDate }}
+      - -X github.com/abigotado/agent-clis/confluence-cli/internal/cli.releaseVersion=v{{ .Version }}
+      - -X github.com/abigotado/agent-clis/confluence-cli/internal/cli.releaseCommit={{ .FullCommit }}
+      - -X github.com/abigotado/agent-clis/confluence-cli/internal/cli.releaseCommitTime={{ .CommitDate }}
     mod_timestamp: "{{ .CommitTimestamp }}"
     goos: [linux, windows]
     goarch: [amd64, arm64]

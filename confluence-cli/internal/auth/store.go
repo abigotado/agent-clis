@@ -14,7 +14,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/abigotado/confluence-cli/internal/profile"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/profile"
 )
 
 const (

@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/abigotado/confluence-cli/internal/errx"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/errx"
 )
 
 var targets = []string{

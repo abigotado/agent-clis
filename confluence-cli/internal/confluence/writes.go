@@ -10,7 +10,7 @@ import (
 	"net/url"
 	"unicode/utf8"
 
-	"github.com/abigotado/confluence-cli/internal/errx"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/errx"
 )
 
 // MaxPageStorageBodyBytes is the largest storage-format page body accepted by

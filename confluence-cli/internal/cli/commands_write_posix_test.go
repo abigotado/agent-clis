@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/abigotado/confluence-cli/internal/auth"
-	"github.com/abigotado/confluence-cli/internal/confluence"
-	"github.com/abigotado/confluence-cli/internal/errx"
-	"github.com/abigotado/confluence-cli/internal/profile"
-	"github.com/abigotado/confluence-cli/internal/writepolicy"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/auth"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/confluence"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/errx"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/profile"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/writepolicy"
 )
 
 type failingMutationOutput struct {

@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/abigotado/confluence-cli/internal/errx"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/errx"
 )
 
 const (

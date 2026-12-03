@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/abigotado/confluence-cli/internal/atlassian"
-	"github.com/abigotado/confluence-cli/internal/errx"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/atlassian"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/errx"
 )
 
 // DiscoverCloudID resolves a validated Atlassian tenant using the public,

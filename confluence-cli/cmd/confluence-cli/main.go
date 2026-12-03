@@ -6,9 +6,9 @@ import (
 	"io"
 	"os"
 
-	"github.com/abigotado/confluence-cli/internal/cli"
-	"github.com/abigotado/confluence-cli/internal/errx"
-	"github.com/abigotado/confluence-cli/internal/output"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/cli"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/errx"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/output"
 )
 
 func main() {

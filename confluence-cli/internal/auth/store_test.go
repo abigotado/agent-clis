@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/abigotado/confluence-cli/internal/profile"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/profile"
 )
 
 func TestCredentialValueRoundTripPreservesBinding(t *testing.T) {

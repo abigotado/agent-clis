@@ -1,10 +1,10 @@
 package cli
 
 import (
-	"github.com/abigotado/confluence-cli/internal/auth"
-	"github.com/abigotado/confluence-cli/internal/errx"
-	"github.com/abigotado/confluence-cli/internal/output"
-	"github.com/abigotado/confluence-cli/internal/profile"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/auth"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/errx"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/output"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/profile"
 	"github.com/spf13/cobra"
 )
 

@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/abigotado/confluence-cli/internal/atlassian"
-	"github.com/abigotado/confluence-cli/internal/errx"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/atlassian"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/errx"
 )
 
 // ListOptions controls a bounded cursor page.

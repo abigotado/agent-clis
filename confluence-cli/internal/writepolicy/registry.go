@@ -15,9 +15,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/abigotado/confluence-cli/internal/atlassian"
-	"github.com/abigotado/confluence-cli/internal/lockfile"
-	"github.com/abigotado/confluence-cli/internal/profile"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/atlassian"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/lockfile"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/profile"
 )
 
 const (

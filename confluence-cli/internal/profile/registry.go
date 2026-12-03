@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/abigotado/confluence-cli/internal/lockfile"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/lockfile"
 )
 
 const (

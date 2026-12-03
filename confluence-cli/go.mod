@@ -1,4 +1,4 @@
-module github.com/abigotado/confluence-cli
+module github.com/abigotado/agent-clis/confluence-cli
 
 go 1.25.13
 
