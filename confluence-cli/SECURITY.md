@@ -48,6 +48,17 @@ settings before reporting the incident.
   until the profile is logged in again with a new API token and the old token is
   revoked. This is advised, not enforced: see
   [README](README.md#existing-items-one-transition).
+- A v0.1.x binary left on the machine can undo that. It answers a new item with
+  `KEYCHAIN_MIGRATION_REQUIRED` and suggests `auth migrate-keychain --yes`;
+  approving its macOS dialog makes the item with the new token readable by any
+  application. Check `which -a confluence-cli` and places outside `PATH` (such
+  as `~/go/bin`), and remove or replace old binaries before the transition.
+  Never run an old binary's `auth migrate-keychain` or `auth login` against a
+  profile logged in with this build, and deny any dialog asking to change access
+  to a `confluence-cli` item. If one was approved, log in again with a new token
+  using this build and revoke the exposed one.
+- Until the first signed monorepo release, the Homebrew formula is that old
+  v0.1.x build; installing or upgrading it does not provide these properties.
 - These Keychain properties come from the store's design and are tested here with
   fakes; this CLI has not yet been verified against a real login keychain.
 - On Unix, the skill installer checks mode bits for the destination and all its

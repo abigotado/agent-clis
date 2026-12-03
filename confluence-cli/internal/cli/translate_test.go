@@ -16,11 +16,11 @@ func TestTranslateLocalContract(t *testing.T) {
 	const (
 		marker      = "SENTINEL-TOKEN-MARKER-7f3a"
 		sandboxHint = "stop and ask the operator to run this outside the sandbox; do not change a sandbox policy yourself; do not re-authenticate"
-		refusedHint = "the credential store refused the write; run 'confluence-cli auth status --profile work' and report the failure to the operator; do not re-authenticate"
-		loginCmd    = "'confluence-cli auth login --profile work --site <site> --email <email> --capability <capability> --token-stdin --yes' with the profile's own values (see 'confluence-cli auth list')"
+		refusedHint = "the credential store refused the write; run 'confluence-cli auth status --profile work --check' and report the failure to the operator; do not re-authenticate"
+		loginCmd    = "'confluence-cli auth login --profile work --site <site> --email <email> --capability <capability> --token-stdin --yes' (plus '--expires-at <date>' if the profile has an expiry) with the profile's own values (see 'confluence-cli auth list')"
 		relogin     = "re-run " + loginCmd + " and a new API token, then revoke the old token"
-		deniedHint  = "remove the confluence-cli item for profile work in Keychain Access, then run 'confluence-cli auth login' again"
-		contendHint = "another process replaced the stored credential; run 'confluence-cli auth login' again only after checking which process wrote it"
+		deniedHint  = "remove the confluence-cli item for profile work in Keychain Access, then repeat the failed command, not a different one: for logout 'confluence-cli auth logout --profile work --yes'; for login " + loginCmd
+		contendHint = "check which process wrote the stored credential, then repeat the failed command (not a different one) for profile work"
 		authHint    = "run 'confluence-cli auth login --profile NAME' or rotate the API token"
 		bugHint     = "this is a bug in confluence-cli; do not retry unchanged"
 		usageHint   = "check the flags against --help"
@@ -68,9 +68,9 @@ func TestTranslateLocalContract(t *testing.T) {
 		{"insecure registry permissions", profile.ErrInsecurePermissions, internal},
 		{"missing credential", auth.ErrNotFound, want{"CREDENTIAL_NOT_FOUND", 5, authHint}},
 		{"binding mismatch", auth.ErrCredentialBindingMismatch, want{"CREDENTIAL_BINDING_MISMATCH", 5, "re-run auth login for this exact profile; existing write allowlists will remain stale until explicitly replaced"}},
-		{"unsupported build", auth.ErrUnsupported, want{"KEYCHAIN_UNSUPPORTED", 5, authHint}},
-		{"interaction not allowed", auth.ErrInteractionNotAllowed, want{"KEYCHAIN_INTERACTION_REQUIRED", 5, authHint}},
-		{"migration canceled", auth.ErrKeychainMigrationCanceled, want{"KEYCHAIN_MIGRATION_CANCELED", 5, relogin}},
+		{"unsupported build", auth.ErrUnsupported, want{"KEYCHAIN_UNSUPPORTED", 5, "use a cgo-enabled macOS build; do not re-authenticate"}},
+		{"interaction not allowed", auth.ErrInteractionNotAllowed, want{"KEYCHAIN_INTERACTION_REQUIRED", 5, "unlock the login keychain or run from the user's own macOS session, then retry; do not re-authenticate"}},
+		{"migration canceled", auth.ErrKeychainMigrationCanceled, want{"KEYCHAIN_MIGRATION_CANCELED", 5, "retry the failed command from the user's own macOS session; do not re-authenticate"}},
 		{"invalid token", auth.ErrInvalidToken, usage},
 		{"stored invalid token stays usage", fmt.Errorf("%w: %w", auth.ErrStoredCredentialInvalid, auth.ErrInvalidToken), usage},
 		{"stored invalid payload stays internal", fmt.Errorf("%w: %w", auth.ErrStoredCredentialInvalid, errors.New("payload")), internal},

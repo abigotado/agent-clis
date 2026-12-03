@@ -119,8 +119,8 @@ Each status maps to a distinct caller recovery action.
 | 5 | `AUTH` | missing, expired, or rejected credentials | log in or rotate the API token |
 | 6 | `RETRYABLE` | rate limit or transient network failure | back off and retry safely |
 | 7 | `CONFIRMATION_REQUIRED` | write was not confirmed | obtain approval, then add --yes |
-| 8 | `PERMISSION_DENIED` | Confluence permission or token scope denied | request permission or scope; do not retry unchanged |
-| 9 | `CONFLICT` | stale state or write conflict | re-read the Confluence resource before deciding |
+| 8 | `PERMISSION_DENIED` | permission, token scope, or local credential store denial | follow error.code and hint; do not retry unchanged |
+| 9 | `CONFLICT` | stale state, write conflict, or changed stored credential | re-read the Confluence resource or follow hint before retrying |
 
 ## Recovery rules
 

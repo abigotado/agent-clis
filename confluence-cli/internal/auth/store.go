@@ -39,8 +39,9 @@ var (
 	ErrInvalidToken = errors.New("invalid token")
 	// ErrOverwriteConfirmationRequired prevents an implicit credential overwrite.
 	ErrOverwriteConfirmationRequired = errors.New("credential overwrite requires confirmation")
-	// ErrKeychainMigrationCanceled means the user canceled the explicit access-policy change.
-	ErrKeychainMigrationCanceled = errors.New("keychain migration was canceled")
+	// ErrKeychainMigrationCanceled means a Keychain operation was canceled. The
+	// name matches the public error code.
+	ErrKeychainMigrationCanceled = errors.New("keychain access was canceled")
 	// ErrCredentialBindingMismatch means Keychain data does not belong to the
 	// exact current profile generation and capability set.
 	ErrCredentialBindingMismatch = errors.New("credential binding does not match profile")

@@ -90,7 +90,7 @@ changelog:
 
 release:
   # Draft while the pipeline is young: the artifact list gets inspected before
-  # it is public. Homebrew does not consume these prebuilt archives.
+  # it is public.
   draft: true
   prerelease: auto
   # A tag is immutable, so a job that dies mid-upload must be re-runnable.

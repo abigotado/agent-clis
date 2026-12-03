@@ -108,6 +108,27 @@ What this does **not** do:
 - `auth migrate-keychain` is retired and does not re-protect anything.
 - The `abigotado/confluence-cli` v0.1.x releases do not behave this way.
 
+**Remove old binaries first.** A v0.1.x binary still on the machine can silently
+undo the transition. It answers a new item with `KEYCHAIN_MIGRATION_REQUIRED`
+and tells the caller to run `auth migrate-keychain --yes`; approving the macOS
+dialog that follows makes the item holding the **new** token readable by any
+application.
+
+- Before the transition, run `which -a confluence-cli`, also look where `PATH`
+  may not reach (such as `~/go/bin`), and remove or replace every old binary.
+- Never run an old binary's `auth migrate-keychain` or `auth login` against a
+  profile logged in with this build.
+- Deny any dialog asking to change access to a `confluence-cli` item.
+- If one was approved, log in again with a new token using this build, then
+  revoke the exposed token.
+
+Until the first signed monorepo release, the Homebrew formula **is** the old
+v0.1.x build. Installing or upgrading it does not give you this behaviour and
+puts such a binary on the machine. The only build that behaves as described here
+is a source build, which is developer mode (a new login after each rebuild). To
+use it, uninstall the formula; if you keep the formula instead, do not count on
+the transition.
+
 These behaviours are tested against an in-memory fake. They have not yet been
 verified on a real login keychain, including whether this build reads an old item
 without a dialog. If it cannot, it returns `KEYCHAIN_MIGRATION_REQUIRED`, and the
@@ -120,11 +141,12 @@ same login is the fix.
 | `KEYCHAIN_MIGRATION_REQUIRED` | 5 | log in with a new token, then revoke the old one |
 | `KEYCHAIN_MIGRATION_RETIRED` | 5 | same; `auth migrate-keychain` changed nothing |
 | `LOGIN_INCOMPLETE` | 5 | run login again |
-| `KEYCHAIN_INTERACTION_REQUIRED` | 5 | make the keychain usable without a dialog (for example unlock it), then retry |
-| `KEYCHAIN_UNSUPPORTED` | 5 | use a cgo-enabled macOS build |
-| `CREDENTIAL_STORE_UNAVAILABLE` | 8 | follow `hint`: run outside the sandbox, or report a refused write; do not log in again |
+| `KEYCHAIN_MIGRATION_CANCELED` | 5 | Keychain access was canceled; retry from your own macOS session, do not re-authenticate |
+| `KEYCHAIN_INTERACTION_REQUIRED` | 5 | unlock the login keychain or run from your own macOS session, then retry; do not log in again |
+| `KEYCHAIN_UNSUPPORTED` | 5 | use a cgo-enabled macOS build; do not log in again |
+| `CREDENTIAL_STORE_UNAVAILABLE` | 8 | follow `hint`: run outside the sandbox, or for a refused write run `auth status --profile NAME --check` and report it; do not log in again |
 | `CREDENTIAL_STORE_READ_ONLY` | 8 | run outside the sandbox; do not log in again |
-| `CREDENTIAL_STORE_WRITE_DENIED` | 8 | remove the profile's `confluence-cli` item in Keychain Access, then log in |
+| `CREDENTIAL_STORE_WRITE_DENIED` | 8 | remove the profile's `confluence-cli` item in Keychain Access, then repeat the failed command (`auth login`, or `auth logout --profile NAME --yes`) |
 | `CREDENTIAL_STORE_CONTENDED` | 9 | check which process wrote the item before logging in again |
 
 `KEYCHAIN_MIGRATION_UNAVAILABLE`, `KEYCHAIN_MIGRATION_BLOCKED` and

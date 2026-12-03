@@ -78,6 +78,7 @@ type fakeStore struct {
 	loadCalls   int
 	saveCalls   int
 	deleteCalls int
+	deleteErr   error
 }
 
 func (store *fakeStore) Exists(_ context.Context, name string) (bool, error) {
@@ -103,6 +104,9 @@ func (store *fakeStore) Save(_ context.Context, name string, value auth.Credenti
 
 func (store *fakeStore) Delete(_ context.Context, name string) error {
 	store.deleteCalls++
+	if store.deleteErr != nil {
+		return store.deleteErr
+	}
 	delete(store.credentials, name)
 	return nil
 }
@@ -416,13 +420,60 @@ func TestAuthMigrateKeychainIsRetiredAndNeverTouchesStore(t *testing.T) {
 			}
 			if tt.wantCode == "KEYCHAIN_MIGRATION_RETIRED" {
 				hint, _ := envelope["hint"].(string)
-				if hint != "re-run 'confluence-cli auth login --profile work --site <site> --email <email> --capability <capability> --token-stdin --yes' with the profile's own values (see 'confluence-cli auth list') and a new API token, then revoke the old token" {
+				if hint != "re-run 'confluence-cli auth login --profile work --site <site> --email <email> --capability <capability> --token-stdin --yes' (plus '--expires-at <date>' if the profile has an expiry) with the profile's own values (see 'confluence-cli auth list') and a new API token, then revoke the old token" {
 					t.Fatalf("hint = %q, want the re-login command", hint)
 				}
 			}
 			if store.existsCalls+store.loadCalls+store.saveCalls+store.deleteCalls != 0 || reader.verifyCalls != 0 {
 				t.Fatalf("touched store or network: exists=%d load=%d save=%d delete=%d verify=%d",
 					store.existsCalls, store.loadCalls, store.saveCalls, store.deleteCalls, reader.verifyCalls)
+			}
+		})
+	}
+}
+
+func TestAuthLogoutStoreFailureKeepsProfileAndNamesLogout(t *testing.T) {
+	tests := []struct {
+		name     string
+		err      error
+		wantExit errx.Code
+		wantCode string
+		wantHint string
+	}{
+		{
+			"write denied is permission and keeps profile", auth.ErrCredentialStoreWriteDenied, errx.CodePermission, "CREDENTIAL_STORE_WRITE_DENIED",
+			"remove the confluence-cli item for profile work in Keychain Access, then repeat the failed command, not a different one: for logout 'confluence-cli auth logout --profile work --yes'; for login 'confluence-cli auth login --profile work --site <site> --email <email> --capability <capability> --token-stdin --yes' (plus '--expires-at <date>' if the profile has an expiry) with the profile's own values (see 'confluence-cli auth list')",
+		},
+		{
+			"contended is conflict and keeps profile", auth.ErrCredentialStoreContended, errx.CodeConflict, "CREDENTIAL_STORE_CONTENDED",
+			"check which process wrote the stored credential, then repeat the failed command (not a different one) for profile work",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			app, registry, store, _, stdout, _ := testApp(t)
+			registry.profiles["work"] = testProfile("work")
+			store.credentials["work"] = auth.Credential{Token: "stored-token"}
+			store.deleteErr = tt.err
+			if code := runApp(app, "auth", "logout", "--profile", "work", "--yes", "-o", "json"); code != tt.wantExit {
+				t.Fatalf("code=%d, want %d; output=%s", code, tt.wantExit, stdout.String())
+			}
+			envelope := decode(t, stdout)
+			failure, _ := envelope["error"].(map[string]any)
+			if envelope["ok"] != false || envelope["v"] != float64(1) || failure["code"] != tt.wantCode {
+				t.Fatalf("envelope = %s, want error.code %s", stdout.String(), tt.wantCode)
+			}
+			if _, present := envelope["data"]; present {
+				t.Fatalf("failure envelope carries data: %s", stdout.String())
+			}
+			if envelope["hint"] != tt.wantHint {
+				t.Fatalf("hint = %q, want %q", envelope["hint"], tt.wantHint)
+			}
+			if store.deleteCalls != 1 {
+				t.Fatalf("delete calls = %d, want 1", store.deleteCalls)
+			}
+			if _, kept := registry.profiles["work"]; !kept {
+				t.Fatal("profile metadata was removed although the credential was not deleted")
 			}
 		})
 	}
