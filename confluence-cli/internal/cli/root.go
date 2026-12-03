@@ -81,7 +81,7 @@ func NewApp() *App {
 	registry, registryErr := profile.NewDefaultRegistry()
 	policies, policyErr := writepolicy.NewDefaultRegistry()
 	app := &App{
-		store: auth.KeychainStore{}, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, now: time.Now,
+		store: auth.NewDefaultNativeStore(), stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, now: time.Now,
 	}
 	if registryErr == nil {
 		app.registry = registry
@@ -224,6 +224,13 @@ func usageArgs(validator cobra.PositionalArgs) cobra.PositionalArgs {
 	}
 }
 
+const (
+	credentialStoreSandboxHint      = "stop and ask the operator to run this outside the sandbox; do not change a sandbox policy yourself; do not re-authenticate"
+	credentialStoreWriteRefusedHint = "the credential store refused the write; run 'confluence-cli auth status --profile %s --check' and report the failure to the operator; do not re-authenticate"
+	loginCommandHint                = "'confluence-cli auth login --profile %s --site <site> --email <email> --capability <capability> --token-stdin --yes' (plus '--expires-at <date>' if the profile has an expiry) with the profile's own values (see 'confluence-cli auth list')"
+	reloginHint                     = "re-run " + loginCommandHint + " and a new API token, then revoke the old token"
+)
+
 func translateLocal(err error, name string) error {
 	if err == nil {
 		return nil
@@ -233,8 +240,32 @@ func translateLocal(err error, name string) error {
 		return err
 	}
 	switch {
+	case errors.Is(err, auth.ErrLoginIncomplete):
+		return errx.Auth("LOGIN_INCOMPLETE", "login replaced the unreadable credential for profile %q but could not save profile metadata; the previous credential is now absent; the new one may remain without matching profile metadata", name).
+			WithHint("re-run "+loginCommandHint, name)
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return errx.Translate(err)
+	// The store-failure rows come before the others: an error that carries both
+	// a store failure and ErrNotFound must never read as a missing credential.
+	case errors.Is(err, auth.ErrCredentialStoreWriteRefused):
+		// Before the plain unavailable row: the sentinel wraps it, and this
+		// failure carries no sandbox evidence.
+		return errx.Permission("CREDENTIAL_STORE_UNAVAILABLE", "the native credential store refused the write").
+			WithHint(credentialStoreWriteRefusedHint, name)
+	case errors.Is(err, auth.ErrCredentialStoreUnavailable):
+		return errx.Permission("CREDENTIAL_STORE_UNAVAILABLE", "the native credential store is unavailable in this environment").
+			WithHint(credentialStoreSandboxHint)
+	case errors.Is(err, auth.ErrCredentialStoreReadOnly):
+		return errx.Permission("CREDENTIAL_STORE_READ_ONLY", "the native credential store is read-only in this environment").
+			WithHint(credentialStoreSandboxHint)
+	case errors.Is(err, auth.ErrCredentialStoreWriteDenied):
+		return errx.Permission("CREDENTIAL_STORE_WRITE_DENIED", "the native credential store denied the write for profile %q", name).
+			WithHint("remove the confluence-cli item for profile %s in Keychain Access, then repeat the failed command, not a different one: for logout 'confluence-cli auth logout --profile %s --yes'; for login "+loginCommandHint, name, name, name)
+	case errors.Is(err, auth.ErrCredentialStoreContended):
+		return errx.Conflict("CREDENTIAL_STORE_CONTENDED", "another process replaced the stored credential for profile %q", name).
+			WithHint("check which process wrote the stored credential, then repeat the failed command (not a different one) for profile %s", name)
+	case errors.Is(err, auth.ErrCredentialStoreInternal):
+		return errx.Internal("the native credential store rejected an internal request")
 	case errors.Is(err, profile.ErrProfileRequired):
 		return errx.ProfileRequired()
 	case errors.Is(err, profile.ErrInvalidProfile):
@@ -251,24 +282,20 @@ func translateLocal(err error, name string) error {
 		return errx.Auth("CREDENTIAL_BINDING_MISMATCH", "the stored credential does not belong to the current profile generation").
 			WithHint("re-run auth login for this exact profile; existing write allowlists will remain stale until explicitly replaced")
 	case errors.Is(err, auth.ErrUnsupported):
-		return errx.Auth("KEYCHAIN_UNSUPPORTED", "this build has no supported native macOS credential store")
+		return errx.Auth("KEYCHAIN_UNSUPPORTED", "this build has no supported native macOS credential store").
+			WithHint("use a cgo-enabled macOS build; do not re-authenticate")
 	case errors.Is(err, auth.ErrKeychainMigrationRequired):
 		return errx.Auth("KEYCHAIN_MIGRATION_REQUIRED", "stored Keychain access for profile %q requires migration", name).
-			WithHint("run 'confluence-cli auth migrate-keychain --profile %s --yes'", name)
+			WithHint(reloginHint, name)
+	case errors.Is(err, auth.ErrKeychainMigrationRetired):
+		return errx.Auth("KEYCHAIN_MIGRATION_RETIRED", "Keychain access migration is retired and changed nothing for profile %q", name).
+			WithHint(reloginHint, name)
 	case errors.Is(err, auth.ErrInteractionNotAllowed):
-		return errx.Auth("KEYCHAIN_INTERACTION_REQUIRED", "Keychain access for profile %q requires user interaction", name)
-	case errors.Is(err, auth.ErrKeychainEntryNotFound):
-		return errx.Auth("KEYCHAIN_ENTRY_NOT_FOUND", "no stored Keychain entry exists for profile %q", name).
-			WithHint("run 'confluence-cli auth login --profile %s --token-stdin'", name)
-	case errors.Is(err, auth.ErrKeychainMigrationBlocked):
-		return errx.Auth("KEYCHAIN_MIGRATION_BLOCKED", "Keychain access migration for profile %q requires an interactive macOS session", name).
-			WithHint("run from an interactive macOS session: 'confluence-cli auth migrate-keychain --profile %s --yes'", name)
+		return errx.Auth("KEYCHAIN_INTERACTION_REQUIRED", "Keychain access for profile %q requires user interaction", name).
+			WithHint("unlock the login keychain or run from the user's own macOS session, then retry; do not re-authenticate")
 	case errors.Is(err, auth.ErrKeychainMigrationCanceled):
-		return errx.Auth("KEYCHAIN_MIGRATION_CANCELED", "Keychain access migration was canceled for profile %q", name).
-			WithHint("retry 'confluence-cli auth migrate-keychain --profile %s --yes'", name)
-	case errors.Is(err, auth.ErrKeychainMigrationUnavailable):
-		return errx.Auth("KEYCHAIN_MIGRATION_UNAVAILABLE", "Keychain access migration is unavailable for profile %q", name).
-			WithHint("use a cgo-enabled macOS build, then retry 'confluence-cli auth migrate-keychain --profile %s --yes'", name)
+		return errx.Auth("KEYCHAIN_MIGRATION_CANCELED", "Keychain access was canceled for profile %q", name).
+			WithHint("retry the failed command from the user's own macOS session; do not re-authenticate")
 	case errors.Is(err, auth.ErrInvalidToken):
 		return errx.Usage("API token input is invalid")
 	default:

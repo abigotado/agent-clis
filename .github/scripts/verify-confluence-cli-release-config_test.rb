@@ -178,31 +178,140 @@ class VerifyConfluenceCliReleaseConfigTest < Minitest::Test
     refute step.key?("if")
   end
 
-  def test_rejects_an_additional_darwin_build
-    config = mutate do |value|
-      value["builds"] << {
-        "id" => "confluence-cli-darwin",
-        "env" => ["CGO_ENABLED=1"],
-        "goos" => ["darwin"],
-        "goarch" => ["arm64"],
-      }
-    end
+  PORTABLE = "confluence-cli"
+  DARWIN = "confluence-cli-darwin"
+  BUILD_IDS = [PORTABLE, DARWIN].freeze
+  BUILDS_REQUIRED = "exactly the builds #{PORTABLE} and #{DARWIN} are required"
+  ARCHIVE_BUILDS = "archive must contain exactly the builds #{PORTABLE} and #{DARWIN}"
+  DRAFT_REQUIRED = "release must stay a draft"
+  LDFLAGS_REQUIRED = "ldflags must be exactly #{["-s -w", *EXPECTED_RELEASE_LDFLAGS].join(" | ")}"
 
-    success, stderr = verify(config)
-
-    refute success
-    assert_includes stderr, "exactly one build is required"
+  def self.build_of(config, id)
+    config.fetch("builds").find { |build| build["id"] == id } || raise("no build #{id}")
   end
 
-  def test_rejects_a_darwin_target_override
+  # Each row: name => [mutation, every error the verifier must report].
+  REJECTIONS = {
+    "a_third_build" => [
+      ->(c) {
+        c["builds"] << Marshal.load(Marshal.dump(build_of(c, DARWIN))).merge("id" => "confluence-cli-extra")
+      },
+      [BUILDS_REQUIRED]
+    ],
+    "a_missing_darwin_build" => [->(c) { c["builds"].pop }, [BUILDS_REQUIRED]],
+    "a_duplicate_build_id" => [->(c) { build_of(c, DARWIN)["id"] = PORTABLE }, [BUILDS_REQUIRED]],
+    "a_non_mapping_build" => [->(c) { c["builds"][1] = DARWIN }, [BUILDS_REQUIRED]],
+    "darwin_in_the_portable_build" => [
+      ->(c) { build_of(c, PORTABLE)["goos"] << "darwin" },
+      ["build #{PORTABLE}: must target only linux and windows"]
+    ],
+    "linux_in_the_darwin_build" => [
+      ->(c) { build_of(c, DARWIN)["goos"] << "linux" }, ["build #{DARWIN}: must target only darwin"]
+    ],
+    "cgo_on_in_the_portable_build" => [
+      ->(c) { build_of(c, PORTABLE)["env"] = ["CGO_ENABLED=1"] },
+      ["build #{PORTABLE}: env must be exactly CGO_ENABLED=0"]
+    ],
+    "cgo_off_in_the_darwin_build" => [
+      ->(c) { build_of(c, DARWIN)["env"] = ["CGO_ENABLED=0"] },
+      ["build #{DARWIN}: env must be exactly CGO_ENABLED=1"]
+    ],
+    "extra_env_in_the_darwin_build" => [
+      ->(c) { build_of(c, DARWIN)["env"] << "CC=/tmp/cc" }, ["build #{DARWIN}: env must be exactly CGO_ENABLED=1"]
+    ],
+    "an_archive_without_the_darwin_build" => [
+      ->(c) { c["archives"][0]["ids"] = [PORTABLE] }, [ARCHIVE_BUILDS]
+    ],
+    "an_archive_without_the_portable_build" => [
+      ->(c) { c["archives"][0]["ids"] = [DARWIN] }, [ARCHIVE_BUILDS]
+    ],
+    "an_archive_with_an_unknown_build" => [
+      ->(c) { c["archives"][0]["ids"] << "confluence-cli-extra" }, [ARCHIVE_BUILDS]
+    ],
+    "an_archive_repeating_a_build" => [->(c) { c["archives"][0]["ids"] << DARWIN }, [ARCHIVE_BUILDS]],
+    "a_second_archive" => [
+      ->(c) { c["archives"] << { "id" => "extra", "ids" => BUILD_IDS.dup } },
+      ["exactly one confluence-cli archive definition is required"]
+    ],
+    "no_archive" => [->(c) { c.delete("archives") }, ["exactly one confluence-cli archive definition is required"]],
+    "an_unsupported_archive_key" => [
+      ->(c) { c["archives"][0]["hooks"] = { "before" => "make sign" } },
+      ["unsupported archive key hooks is not permitted"]
+    ],
+    "an_extra_archive_file" => [
+      ->(c) { c["archives"][0]["files"] << "dist/*" },
+      ["archive files must contain only the documented release files"]
+    ],
+    "a_missing_archive_file" => [
+      ->(c) { c["archives"][0]["files"].delete("LICENSE") },
+      ["archive files must contain only the documented release files"]
+    ],
+    "a_release_that_is_not_a_mapping" => [
+      ->(c) { c["release"] = "draft" }, ["release configuration must be a mapping"]
+    ],
+    "a_published_release" => [->(c) { c["release"]["draft"] = false }, [DRAFT_REQUIRED]],
+    "a_release_without_draft" => [->(c) { c["release"].delete("draft") }, [DRAFT_REQUIRED]],
+    "release_extra_files" => [
+      ->(c) { c["release"]["extra_files"] = [{ "glob" => "confluence-cli_darwin_arm64.tar.gz" }] },
+      ["unsupported release key extra_files is not permitted"]
+    ],
+    "an_alternate_upload_channel" => [
+      ->(c) { c["uploads"] = [{ "name" => "darwin-upload" }] },
+      ["unsupported top-level section uploads is not permitted"]
+    ],
+  }.merge(BUILD_IDS.flat_map do |id|
+    label = "build #{id}"
+    on = id.tr("-", "_")
+    build_row = lambda do |name, mutation, *messages|
+      ["#{name}_on_#{on}", [->(c) { mutation.call(build_of(c, id)) }, messages.map { |m| "#{label}: #{m}" }]]
+    end
+    ldflags_row = lambda do |name, mutation|
+      build_row.call(name, ->(b) { mutation.call(b["ldflags"]) }, LDFLAGS_REQUIRED)
+    end
+    [
+      build_row.call("targets", ->(b) { b["targets"] = ["darwin_arm64"] },
+                     "unsupported build key targets is not permitted",
+                     "must not override the platform matrix with targets"),
+      build_row.call("build_hooks", ->(b) { b["hooks"] = { "post" => "make upload" } },
+                     "unsupported build key hooks is not permitted"),
+      build_row.call("another_main", ->(b) { b["main"] = "./cmd/other" }, "main must be ./cmd/confluence-cli"),
+      build_row.call("another_binary", ->(b) { b["binary"] = "other" }, "binary must be confluence-cli"),
+      build_row.call("an_extra_flag", ->(b) { b["flags"] << "-tags=insecure" }, "flags must be exactly -trimpath"),
+      build_row.call("no_trimpath", ->(b) { b.delete("flags") }, "flags must be exactly -trimpath"),
+      build_row.call("another_mod_timestamp", ->(b) { b["mod_timestamp"] = "{{ .Timestamp }}" },
+                     "mod_timestamp must be {{ .CommitTimestamp }}"),
+      build_row.call("a_missing_arch", ->(b) { b["goarch"] = ["arm64"] }, "must target amd64 and arm64"),
+      ldflags_row.call("a_missing_provenance_assignment", ->(f) { f.delete(EXPECTED_RELEASE_LDFLAGS[1]) }),
+      ldflags_row.call("a_duplicate_provenance_assignment", ->(f) { f << EXPECTED_RELEASE_LDFLAGS[0] }),
+      ldflags_row.call("a_conflicting_provenance_assignment",
+                       ->(f) { f[f.index(EXPECTED_RELEASE_LDFLAGS[2])] = "-X #{RELEASE_PREFIX}CommitTime={{ .Date }}" }),
+      ldflags_row.call("an_unexpected_release_assignment",
+                       ->(f) { f << "-X #{RELEASE_PREFIX}Branch={{ .Branch }}" }),
+      ldflags_row.call("an_external_linker", ->(f) { f << "-linkmode external -extld /tmp/linker" }),
+      ldflags_row.call("an_extra_x_assignment", ->(f) { f << "-X main.extra=1" }),
+      ldflags_row.call("dropped_strip_flags", ->(f) { f.delete("-s -w") || raise("no -s -w") }),
+    ]
+  end.to_h).freeze
+
+  REJECTIONS.each do |name, (mutation, messages)|
+    define_method("test_rejects_#{name}") do
+      success, stderr = verify(mutate { |config| mutation.call(config) })
+
+      refute success
+      assert_equal messages.map { |message| "portable release policy: #{message}" }.sort,
+                   stderr.lines(chomp: true).sort
+    end
+  end
+
+  def test_accepts_builds_and_archive_ids_in_either_order
     config = mutate do |value|
-      value["builds"].first["targets"] = ["darwin_arm64"]
+      value["builds"].reverse!
+      value["archives"][0]["ids"].reverse!
     end
 
     success, stderr = verify(config)
 
-    refute success
-    assert_includes stderr, "must not override the platform matrix with targets"
+    assert success, stderr
   end
 
   def test_rejects_a_homebrew_cask
@@ -216,51 +325,6 @@ class VerifyConfluenceCliReleaseConfigTest < Minitest::Test
     assert_includes stderr, "unsupported top-level section homebrew_casks is not permitted"
   end
 
-  def test_rejects_a_missing_release_provenance_assignment
-    config = mutate do |value|
-      value["builds"].first["ldflags"].delete(EXPECTED_RELEASE_LDFLAGS[1])
-    end
-
-    success, stderr = verify(config)
-
-    refute success
-    assert_includes stderr, "must inject exactly one releaseCommit assignment"
-  end
-
-  def test_rejects_a_duplicate_release_provenance_assignment
-    config = mutate do |value|
-      value["builds"].first["ldflags"] << EXPECTED_RELEASE_LDFLAGS[0]
-    end
-
-    success, stderr = verify(config)
-
-    refute success
-    assert_includes stderr, "must inject exactly one releaseVersion assignment"
-  end
-
-  def test_rejects_a_conflicting_release_provenance_assignment
-    config = mutate do |value|
-      flags = value["builds"].first["ldflags"]
-      flags[flags.index(EXPECTED_RELEASE_LDFLAGS[2])] = "-X #{RELEASE_PREFIX}CommitTime={{ .Date }}"
-    end
-
-    success, stderr = verify(config)
-
-    refute success
-    assert_includes stderr, "releaseCommitTime assignment must be exactly"
-  end
-
-  def test_rejects_an_unexpected_internal_cli_release_assignment
-    config = mutate do |value|
-      value["builds"].first["ldflags"] << "-s -w -X #{RELEASE_PREFIX}Branch={{ .Branch }}"
-    end
-
-    success, stderr = verify(config)
-
-    refute success
-    assert_includes stderr, "unexpected internal/cli release assignment #{RELEASE_PREFIX}Branch"
-  end
-
   def test_rejects_universal_binaries
     config = mutate do |value|
       value["universal_binaries"] = [{ "id" => "confluence-cli-universal" }]
@@ -270,28 +334,6 @@ class VerifyConfluenceCliReleaseConfigTest < Minitest::Test
 
     refute success
     assert_includes stderr, "unsupported top-level section universal_binaries is not permitted"
-  end
-
-  def test_rejects_release_extra_files
-    config = mutate do |value|
-      value["release"]["extra_files"] = [{ "glob" => "confluence-cli_darwin_arm64.tar.gz" }]
-    end
-
-    success, stderr = verify(config)
-
-    refute success
-    assert_includes stderr, "unsupported release key extra_files is not permitted"
-  end
-
-  def test_rejects_an_alternate_upload_channel
-    config = mutate do |value|
-      value["uploads"] = [{ "name" => "darwin-upload" }]
-    end
-
-    success, stderr = verify(config)
-
-    refute success
-    assert_includes stderr, "unsupported top-level section uploads is not permitted"
   end
 
   def test_rejects_an_additional_before_hook
