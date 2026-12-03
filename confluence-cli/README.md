@@ -147,7 +147,7 @@ same login is the fix.
 | `CREDENTIAL_STORE_UNAVAILABLE` | 8 | follow `hint`: run outside the sandbox, or for a refused write run `auth status --profile NAME --check` and report it; do not log in again |
 | `CREDENTIAL_STORE_READ_ONLY` | 8 | run outside the sandbox; do not log in again |
 | `CREDENTIAL_STORE_WRITE_DENIED` | 8 | remove the profile's `confluence-cli` item in Keychain Access, then repeat the failed command (`auth login`, or `auth logout --profile NAME --yes`) |
-| `CREDENTIAL_STORE_CONTENDED` | 9 | check which process wrote the item before logging in again |
+| `CREDENTIAL_STORE_CONTENDED` | 9 | check which process wrote the item, then repeat the failed command, not a different one |
 
 `KEYCHAIN_MIGRATION_UNAVAILABLE`, `KEYCHAIN_MIGRATION_BLOCKED` and
 `KEYCHAIN_ENTRY_NOT_FOUND` are removed and no longer returned.
@@ -279,7 +279,7 @@ Failures use the same envelope and stable recovery-oriented exit codes:
 | 2 | fix flags or input |
 | 3 | verify an ID or profile |
 | 4 | choose an exact candidate |
-| 5 | log in or rotate the token; check `error.code` and `hint` |
+| 5 | follow `error.code` and `hint`; log in or rotate the token only when they say so |
 | 6 | back off and retry a safe read |
 | 7 | obtain confirmation for the mutation; page writes require a reviewed intent digest and `--yes` |
 | 8 | request the Confluence permission or scope, or fix credential store access |
@@ -398,6 +398,9 @@ repository (v0.1.x) from source:
 ```bash
 brew install abigotado/tap/confluence-cli
 ```
+
+That build is an old one: do not use it on a profile logged in with a build from
+this repository (see [existing items](#existing-items-one-transition)).
 
 From the first signed monorepo release, the formula is planned to install the
 released binary instead.

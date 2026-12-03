@@ -99,7 +99,7 @@ new one is justified; if the caller's next move is the same, it is a new
 | 2 | usage / validation | fix flags |
 | 3 | not found | check the name; `did_you_mean` is in the envelope |
 | 4 | ambiguous | pick from `candidates` |
-| 5 | auth | re-authenticate |
+| 5 | auth: missing, expired, rejected, or inaccessible credentials | follow `error.code` and `hint`; re-authenticate only when they say so |
 | 6 | retryable (rate limit, network) | back off, retry |
 | 7 | confirmation required | add `--yes` |
 | 8 | permission, scope, or local credential store denial | stop; follow `error.code` and `hint` |

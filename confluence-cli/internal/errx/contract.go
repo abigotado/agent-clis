@@ -53,7 +53,7 @@ var codes = []CodeInfo{
 	{CodeUsage, "USAGE", "usage or validation error", "fix flags or input"},
 	{CodeNotFound, "NOT_FOUND", "object not found or not visible", "check the key and profile"},
 	{CodeAmbiguous, "AMBIGUOUS", "several objects matched", "pick from candidates"},
-	{CodeAuth, "AUTH", "missing, expired, or rejected credentials", "log in or rotate the API token"},
+	{CodeAuth, "AUTH", "missing, expired, rejected, or inaccessible credentials", "follow error.code and hint; log in or rotate only when they say so"},
 	{CodeRetryable, "RETRYABLE", "rate limit or transient network failure", "back off and retry safely"},
 	{CodeConfirm, "CONFIRMATION_REQUIRED", "write was not confirmed", "obtain approval, then add --yes"},
 	{CodePermission, "PERMISSION_DENIED", "permission, token scope, or local credential store denial", "follow error.code and hint; do not retry unchanged"},
