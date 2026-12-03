@@ -24,6 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       youtrack: ${{ steps.select.outputs.youtrack }}
+      confluence: ${{ steps.select.outputs.confluence }}
       core: ${{ steps.select.outputs.core }}
       clis: ${{ steps.select.outputs.clis }}
       all: ${{ steps.select.outputs.all }}
@@ -87,6 +88,7 @@ jobs:
           test -z "$(git ls-files -- go.work go.work.sum)"
           test -f docs/oauth-errors.md
           cmp LICENSE youtrack-agent-cli/LICENSE
+          cmp LICENSE confluence-cli/LICENSE
 
       # Validate workflow expressions and every shell block. Pinned so an
       # unrelated pull request cannot turn red because a linter changed itself.
@@ -114,6 +116,9 @@ jobs:
 
       - name: Core hygiene check tests
         run: ruby .github/scripts/core-hygiene_test.rb
+
+      - name: confluence-cli release configuration
+        run: ruby .github/scripts/verify-confluence-cli-release-config_test.rb
 
       - name: Generated mirrors must stay untracked
         run: |
@@ -488,15 +493,15 @@ jobs:
   # Builds and tests each CLI against the local core/ instead of the core
   # version its go.mod pins, so a change to core cannot break a CLI unseen.
   # The list of CLIs comes from the changes job (every registered module but
-  # core). The job runs when core or a CLI changed; with one CLI the youtrack
-  # flag is that CLI's own selection. youtrack-agent-cli imports core
-  # (darwin && cgo), so a core API break fails here before core is tagged.
+  # core). The job runs when core or any CLI changed, and then covers every
+  # CLI. youtrack-agent-cli imports core (darwin && cgo), so a core API break
+  # fails here before core is tagged.
   # Blocking by design: there is no label to excuse a break. go.work is
   # created here and never committed.
   core-compat:
     name: core compat (${{ matrix.cli }}, ${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.core == 'true' || needs.changes.outputs.youtrack == 'true' || needs.changes.outputs.all == 'true'
+    if: needs.changes.outputs.core == 'true' || needs.changes.outputs.youtrack == 'true' || needs.changes.outputs.confluence == 'true' || needs.changes.outputs.all == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -791,36 +796,220 @@ jobs:
       - name: Build unsupported credential backend
         run: go build ./cmd/youtrack-agent-cli
 
+  confluence:
+    name: confluence-cli (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.confluence == 'true' || needs.changes.outputs.all == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: confluence-cli
+    steps:
+      - name: Git Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: confluence-cli/go.mod
+          cache: true
+          cache-dependency-path: confluence-cli/go.sum
+
+      # setup-go sets GOTOOLCHAIN=local, so a toolchain line it did not honour
+      # would silently test on another Go. Compare with the line itself.
+      - name: Go toolchain matches go.mod
+        run: |
+          set -euo pipefail
+          want="$(sed -n 's/^toolchain //p' go.mod)"
+          test -n "${want}"
+          go version
+          go version | grep -Fq " ${want} "
+
+      - name: gofmt
+        run: |
+          UNFORMATTED=$(git ls-files -z -- '*.go' | xargs -0 gofmt -l)
+          if [ -n "$UNFORMATTED" ]; then
+            echo "::error::These files are not gofmt-clean:"
+            echo "$UNFORMATTED"
+            exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: Verify module checksums
+        run: go mod verify
+
+      - name: Vulnerability scan
+        if: runner.os == 'Linux'
+        env:
+          GOTOOLCHAIN: auto
+        run: |
+          set -euo pipefail
+          go install golang.org/x/vuln/cmd/govulncheck@v1.7.0
+          govulncheck ./...
+
+      - name: go build
+        run: go build ./...
+
+      - name: Darwin credential backend build modes
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          CGO_ENABLED=1 go build -o "${RUNNER_TEMP}/confluence-cli-native" ./cmd/confluence-cli
+          CGO_ENABLED=1 go list -f '{{join .CgoFiles "\n"}}' ./internal/auth \
+            | grep -Fxq 'keychain_darwin.go'
+          otool -L "${RUNNER_TEMP}/confluence-cli-native" | grep -Fq '/Security.framework/'
+          if grep -aFq '/usr/bin/security' "${RUNNER_TEMP}/confluence-cli-native"; then
+            echo "::error::native Darwin binary contains the forbidden security subprocess path"
+            exit 1
+          fi
+          CGO_ENABLED=0 go build -o "${RUNNER_TEMP}/confluence-cli-unsupported" ./cmd/confluence-cli
+          CGO_ENABLED=0 go list -f '{{join .GoFiles "\n"}}' ./internal/auth \
+            | grep -Fxq 'keychain_unsupported.go'
+
+      - name: Darwin CGO-disabled tests
+        if: runner.os == 'macOS'
+        env:
+          CGO_ENABLED: 0
+        run: go test ./...
+
+      # -race is not optional here: the client paces and retries from shared
+      # state, and a data race there would surface as a wrong rate-limit
+      # decision rather than a crash.
+      - name: go test
+        if: runner.os != 'Windows'
+        run: go test -race ./...
+
+      - name: go test (Windows)
+        if: runner.os == 'Windows'
+        run: go test -count=1 ./...
+
+      # Running the built binary catches an -X flag that silently sets nothing.
+      # -buildvcs=false is what lets the commit checks fail: with VCS stamping
+      # the binary falls back to the checked-out commit and its time, which are
+      # the very values expected here.
+      - name: Release provenance ldflags take effect
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          expected_commit=$(git rev-parse HEAD)
+          commit_epoch=$(git show -s --format=%ct HEAD)
+          expected_commit_time=$(date --utc --date="@${commit_epoch}" '+%Y-%m-%dT%H:%M:%SZ')
+          go build -trimpath -buildvcs=false \
+            -ldflags "-X github.com/abigotado/agent-clis/confluence-cli/internal/cli.releaseVersion=v0.0.0-ci \
+              -X github.com/abigotado/agent-clis/confluence-cli/internal/cli.releaseCommit=${expected_commit} \
+              -X github.com/abigotado/agent-clis/confluence-cli/internal/cli.releaseCommitTime=${expected_commit_time}" \
+            -o "${RUNNER_TEMP}/confluence-cli-provenance" ./cmd/confluence-cli
+          response=$("${RUNNER_TEMP}/confluence-cli-provenance" version -o json \
+            --fields version,commit,commit_time)
+          got=$(jq -r '.data.version' <<<"${response}")
+          if [ "${got}" != "v0.0.0-ci" ]; then
+            echo "::error::binary reports version '${got}', expected 'v0.0.0-ci'"
+            exit 1
+          fi
+          commit=$(jq -r '.data.commit' <<<"${response}")
+          commit_time=$(jq -r '.data.commit_time' <<<"${response}")
+          if [ "${commit}" != "${expected_commit}" ]; then
+            echo "::error::binary reports commit '${commit}', expected '${expected_commit}'"
+            exit 1
+          fi
+          if [ "${commit_time}" != "${expected_commit_time}" ]; then
+            echo "::error::binary reports commit time '${commit_time}', expected '${expected_commit_time}'"
+            exit 1
+          fi
+
+      # The generated contract is what agents read. If regenerating changes it,
+      # the committed copy no longer matches internal/errx.
+      - name: Generated contract is current
+        run: |
+          go generate ./...
+          DIRTY=$(git status --porcelain)
+          if [ -n "$DIRTY" ]; then
+            echo "::error::go generate changed tracked files; commit the result:"
+            echo "$DIRTY"
+            git diff
+            exit 1
+          fi
+
+  confluence-windows:
+    name: confluence-cli Windows fail-closed safety
+    needs: changes
+    if: needs.changes.outputs.confluence == 'true' || needs.changes.outputs.all == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: confluence-cli
+    steps:
+      - name: Git Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: confluence-cli/go.mod
+          cache: true
+          cache-dependency-path: confluence-cli/go.sum
+
+      # setup-go sets GOTOOLCHAIN=local, so a toolchain line it did not honour
+      # would silently test on another Go. Compare with the line itself.
+      - name: Go toolchain matches go.mod
+        run: |
+          set -euo pipefail
+          want="$(sed -n 's/^toolchain //p' go.mod)"
+          test -n "${want}"
+          go version
+          go version | grep -Fq " ${want} "
+
+      - name: Skill mutation fails closed
+        run: go test -race -run '^TestWindowsSkillMutationFailsClosed$' ./internal/skills
+
+      - name: Build unsupported credential backend
+        run: go build ./cmd/confluence-cli
+
   # The one required check. It runs after every other job, whatever their
   # results, so a skipped or failed job can never read as a pass.
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, repo, core-compat, core-unit, core-linux, core-macos, core-windows, youtrack, youtrack-windows]
+    needs: [changes, repo, core-compat, core-unit, core-linux, core-macos, core-windows, confluence, confluence-windows, youtrack, youtrack-windows]
     runs-on: ubuntu-latest
     steps:
       - name: Verify every job
         env:
           NEEDS: ${{ toJSON(needs) }}
           YOUTRACK_SELECTED: ${{ needs.changes.outputs.youtrack }}
+          CONFLUENCE_SELECTED: ${{ needs.changes.outputs.confluence }}
           CORE_SELECTED: ${{ needs.changes.outputs.core }}
           CLIS: ${{ needs.changes.outputs.clis }}
           ALL_SELECTED: ${{ needs.changes.outputs.all }}
         run: |
           set -euo pipefail
-          for selection in "${YOUTRACK_SELECTED}" "${CORE_SELECTED}" "${ALL_SELECTED}"; do
+          for selection in "${YOUTRACK_SELECTED}" "${CONFLUENCE_SELECTED}" "${CORE_SELECTED}" "${ALL_SELECTED}"; do
             case "${selection}" in
               true | false) ;;
               *)
-                echo "::error::malformed or empty selection: youtrack=${YOUTRACK_SELECTED} core=${CORE_SELECTED} all=${ALL_SELECTED}"
+                echo "::error::malformed or empty selection: youtrack=${YOUTRACK_SELECTED} confluence=${CONFLUENCE_SELECTED} core=${CORE_SELECTED} all=${ALL_SELECTED}"
                 exit 1
                 ;;
             esac
           done
           # Every push and pull request selects at least one module; all flags
           # false means the selection step produced nothing.
-          if [ "${YOUTRACK_SELECTED}" = false ] && [ "${CORE_SELECTED}" = false ] && [ "${ALL_SELECTED}" = false ]; then
-            echo "::error::no module selected: youtrack=${YOUTRACK_SELECTED} core=${CORE_SELECTED} all=${ALL_SELECTED}"
+          if [ "${YOUTRACK_SELECTED}" = false ] && [ "${CONFLUENCE_SELECTED}" = false ] && [ "${CORE_SELECTED}" = false ] && [ "${ALL_SELECTED}" = false ]; then
+            echo "::error::no module selected: youtrack=${YOUTRACK_SELECTED} confluence=${CONFLUENCE_SELECTED} core=${CORE_SELECTED} all=${ALL_SELECTED}"
             exit 1
           fi
           if ! jq -e 'type == "array" and length > 0 and all(.[]; type == "string")' <<<"${CLIS}" >/dev/null; then
@@ -829,8 +1018,8 @@ jobs:
           fi
           # The context must list exactly the jobs in needs above; a missing
           # job would otherwise drop out of the check below.
-          if ! jq -e 'type == "object" and (keys == ["changes", "core-compat", "core-linux", "core-macos", "core-unit", "core-windows", "repo", "youtrack", "youtrack-windows"])' <<<"${NEEDS}" >/dev/null; then
-            echo "::error::needs context does not list exactly changes, core-compat, core-linux, core-macos, core-unit, core-windows, repo, youtrack, youtrack-windows"
+          if ! jq -e 'type == "object" and (keys == ["changes", "confluence", "confluence-windows", "core-compat", "core-linux", "core-macos", "core-unit", "core-windows", "repo", "youtrack", "youtrack-windows"])' <<<"${NEEDS}" >/dev/null; then
+            echo "::error::needs context does not list exactly changes, confluence, confluence-windows, core-compat, core-linux, core-macos, core-unit, core-windows, repo, youtrack, youtrack-windows"
             exit 1
           fi
           # changes, repo and core-unit always run and must succeed. A selected
@@ -842,21 +1031,26 @@ jobs:
           if [ "${YOUTRACK_SELECTED}" = true ] || [ "${ALL_SELECTED}" = true ]; then
             youtrack_expected=success
           fi
+          confluence_expected=skipped
+          if [ "${CONFLUENCE_SELECTED}" = true ] || [ "${ALL_SELECTED}" = true ]; then
+            confluence_expected=success
+          fi
           core_expected=skipped
           if [ "${CORE_SELECTED}" = true ] || [ "${ALL_SELECTED}" = true ]; then
             core_expected=success
           fi
           # core-compat runs when core or a CLI changed.
           compat_expected=skipped
-          if [ "${CORE_SELECTED}" = true ] || [ "${YOUTRACK_SELECTED}" = true ] || [ "${ALL_SELECTED}" = true ]; then
+          if [ "${CORE_SELECTED}" = true ] || [ "${YOUTRACK_SELECTED}" = true ] || [ "${CONFLUENCE_SELECTED}" = true ] || [ "${ALL_SELECTED}" = true ]; then
             compat_expected=success
           fi
-          failures="$(jq -r --arg youtrack "${youtrack_expected}" --arg core "${core_expected}" --arg compat "${compat_expected}" '
+          failures="$(jq -r --arg youtrack "${youtrack_expected}" --arg confluence "${confluence_expected}" --arg core "${core_expected}" --arg compat "${compat_expected}" '
             to_entries[]
             | .key as $job
             | .value.result as $result
             | (if $job == "core-compat" then $compat
                elif $job == "youtrack" or $job == "youtrack-windows" then $youtrack
+               elif $job == "confluence" or $job == "confluence-windows" then $confluence
                elif $job == "core-linux" or $job == "core-macos" or $job == "core-windows" then $core
                else "success" end) as $want
             | select($result != $want)
