@@ -39,14 +39,8 @@ var (
 	ErrInvalidToken = errors.New("invalid token")
 	// ErrOverwriteConfirmationRequired prevents an implicit credential overwrite.
 	ErrOverwriteConfirmationRequired = errors.New("credential overwrite requires confirmation")
-	// ErrKeychainEntryNotFound means no exact item exists to migrate.
-	ErrKeychainEntryNotFound = errors.New("keychain entry not found")
-	// ErrKeychainMigrationBlocked means changing the access policy requires an interactive session.
-	ErrKeychainMigrationBlocked = errors.New("keychain migration requires an interactive session")
 	// ErrKeychainMigrationCanceled means the user canceled the explicit access-policy change.
 	ErrKeychainMigrationCanceled = errors.New("keychain migration was canceled")
-	// ErrKeychainMigrationUnavailable means this store cannot migrate access policies safely.
-	ErrKeychainMigrationUnavailable = errors.New("keychain migration is unavailable")
 	// ErrCredentialBindingMismatch means Keychain data does not belong to the
 	// exact current profile generation and capability set.
 	ErrCredentialBindingMismatch = errors.New("credential binding does not match profile")
@@ -216,12 +210,9 @@ type CredentialStore interface {
 	Delete(ctx context.Context, profileName string) error
 }
 
-// CredentialAccessStore is the production credential boundary used by login
-// and explicit Keychain migration. Its migration operation changes only the
-// exact item's access policy and never returns credential material.
+// CredentialAccessStore is the production credential boundary used by the CLI.
 type CredentialAccessStore interface {
 	CredentialStore
-	MigrateKeychain(ctx context.Context, profileName string) error
 }
 
 // StatusError wraps a platform status code without credential material.

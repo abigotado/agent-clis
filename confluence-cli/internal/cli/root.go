@@ -291,18 +291,9 @@ func translateLocal(err error, name string) error {
 			WithHint(reloginHint, name)
 	case errors.Is(err, auth.ErrInteractionNotAllowed):
 		return errx.Auth("KEYCHAIN_INTERACTION_REQUIRED", "Keychain access for profile %q requires user interaction", name)
-	case errors.Is(err, auth.ErrKeychainEntryNotFound):
-		return errx.Auth("KEYCHAIN_ENTRY_NOT_FOUND", "no stored Keychain entry exists for profile %q", name).
-			WithHint("run 'confluence-cli auth login --profile %s --token-stdin'", name)
-	case errors.Is(err, auth.ErrKeychainMigrationBlocked):
-		return errx.Auth("KEYCHAIN_MIGRATION_BLOCKED", "Keychain access migration for profile %q requires an interactive macOS session", name).
-			WithHint("run from an interactive macOS session: 'confluence-cli auth migrate-keychain --profile %s --yes'", name)
 	case errors.Is(err, auth.ErrKeychainMigrationCanceled):
 		return errx.Auth("KEYCHAIN_MIGRATION_CANCELED", "Keychain access migration was canceled for profile %q", name).
-			WithHint("retry 'confluence-cli auth migrate-keychain --profile %s --yes'", name)
-	case errors.Is(err, auth.ErrKeychainMigrationUnavailable):
-		return errx.Auth("KEYCHAIN_MIGRATION_UNAVAILABLE", "Keychain access migration is unavailable for profile %q", name).
-			WithHint("use a cgo-enabled macOS build, then retry 'confluence-cli auth migrate-keychain --profile %s --yes'", name)
+			WithHint(reloginHint, name)
 	case errors.Is(err, auth.ErrInvalidToken):
 		return errx.Usage("API token input is invalid")
 	default:
