@@ -5,7 +5,7 @@
     "youtrack-agent-cli": {
       "identifier": "dev.abigotado.youtrack-agent-cli",
       "team": "5XCS9FFW5Z",
-      "cert_sha1": "",
+      "cert_sha1": "7B35C31607418A25A53010E73CB997C119F0A853",
       "formula": "youtrack-agent-cli",
       "tag_prefix": "youtrack-agent-cli/v",
       "assets": {

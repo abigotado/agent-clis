@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -57,10 +58,15 @@ func shippedConfig(t *testing.T, withCert bool) []byte {
 	if err != nil {
 		t.Fatalf("read config.json: %v", err)
 	}
+	cert := ""
 	if withCert {
-		data = bytes.Replace(data, []byte(`"cert_sha1": ""`), []byte(`"cert_sha1": "`+testCertSHA+`"`), 1)
+		cert = testCertSHA
 	}
-	return data
+	certLine := regexp.MustCompile(`"cert_sha1": "[0-9A-Fa-f]*"`)
+	if !certLine.Match(data) {
+		t.Fatal("config.json has no cert_sha1 line")
+	}
+	return certLine.ReplaceAll(data, []byte(`"cert_sha1": "`+cert+`"`))
 }
 
 func newHarness(t *testing.T, args ...string) *harness {
