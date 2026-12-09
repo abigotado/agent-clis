@@ -7,7 +7,7 @@ package auth
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
 
-static CFMutableDictionaryRef youtrack_query(CFStringRef service, CFStringRef account) {
+static CFMutableDictionaryRef confluence_query(CFStringRef service, CFStringRef account) {
 	CFMutableDictionaryRef query = CFDictionaryCreateMutable(
 		kCFAllocatorDefault,
 		0,
@@ -24,8 +24,8 @@ static CFMutableDictionaryRef youtrack_query(CFStringRef service, CFStringRef ac
 	return query;
 }
 
-static OSStatus youtrack_resolve_item(CFStringRef service, CFStringRef account, CFTypeRef *result) {
-	CFMutableDictionaryRef query = youtrack_query(service, account);
+static OSStatus confluence_resolve_item(CFStringRef service, CFStringRef account, CFTypeRef *result) {
+	CFMutableDictionaryRef query = confluence_query(service, account);
 	if (query == NULL) {
 		return errSecAllocate;
 	}
@@ -36,8 +36,8 @@ static OSStatus youtrack_resolve_item(CFStringRef service, CFStringRef account, 
 	return status;
 }
 
-static OSStatus youtrack_load(CFStringRef service, CFStringRef account, CFTypeRef *result) {
-	CFMutableDictionaryRef query = youtrack_query(service, account);
+static OSStatus confluence_load(CFStringRef service, CFStringRef account, CFTypeRef *result) {
+	CFMutableDictionaryRef query = confluence_query(service, account);
 	if (query == NULL) {
 		return errSecAllocate;
 	}
@@ -48,7 +48,7 @@ static OSStatus youtrack_load(CFStringRef service, CFStringRef account, CFTypeRe
 	return status;
 }
 
-static CFMutableDictionaryRef youtrack_item_query(SecKeychainItemRef item) {
+static CFMutableDictionaryRef confluence_item_query(SecKeychainItemRef item) {
 	CFMutableDictionaryRef query = CFDictionaryCreateMutable(
 		kCFAllocatorDefault,
 		0,
@@ -76,8 +76,8 @@ static CFMutableDictionaryRef youtrack_item_query(SecKeychainItemRef item) {
 	return query;
 }
 
-static OSStatus youtrack_add(CFStringRef service, CFStringRef account, CFDataRef value, SecAccessRef access) {
-	CFMutableDictionaryRef attributes = youtrack_query(service, account);
+static OSStatus confluence_add(CFStringRef service, CFStringRef account, CFDataRef value, SecAccessRef access) {
+	CFMutableDictionaryRef attributes = confluence_query(service, account);
 	if (attributes == NULL) {
 		return errSecAllocate;
 	}
@@ -88,8 +88,8 @@ static OSStatus youtrack_add(CFStringRef service, CFStringRef account, CFDataRef
 	return status;
 }
 
-static OSStatus youtrack_update_item(SecKeychainItemRef item, CFDataRef value) {
-	CFMutableDictionaryRef query = youtrack_item_query(item);
+static OSStatus confluence_update_item(SecKeychainItemRef item, CFDataRef value) {
+	CFMutableDictionaryRef query = confluence_item_query(item);
 	if (query == NULL) {
 		return errSecAllocate;
 	}
@@ -113,8 +113,8 @@ static OSStatus youtrack_update_item(SecKeychainItemRef item, CFDataRef value) {
 	return status;
 }
 
-static OSStatus youtrack_delete_item(SecKeychainItemRef item) {
-	CFMutableDictionaryRef query = youtrack_item_query(item);
+static OSStatus confluence_delete_item(SecKeychainItemRef item) {
+	CFMutableDictionaryRef query = confluence_item_query(item);
 	if (query == NULL) {
 		return errSecAllocate;
 	}
@@ -123,35 +123,22 @@ static OSStatus youtrack_delete_item(SecKeychainItemRef item) {
 	return status;
 }
 
-static OSStatus youtrack_current_applications(CFArrayRef *applications) {
-	SecTrustedApplicationRef application = NULL;
-	OSStatus status = SecTrustedApplicationCreateFromPath(NULL, &application);
-	if (status != errSecSuccess) {
-		return status;
-	}
-	const void *values[] = { application };
-	*applications = CFArrayCreate(
+static OSStatus confluence_create_access(CFStringRef description, SecAccessRef *access) {
+	CFArrayRef trustedApplications = CFArrayCreate(
 		kCFAllocatorDefault,
-		values,
-		1,
+		NULL,
+		0,
 		&kCFTypeArrayCallBacks
 	);
-	CFRelease(application);
-	return *applications == NULL ? errSecAllocate : errSecSuccess;
-}
-
-static OSStatus youtrack_create_access(CFStringRef description, SecAccessRef *access) {
-	CFArrayRef trustedApplications = NULL;
-	OSStatus status = youtrack_current_applications(&trustedApplications);
-	if (status != errSecSuccess) {
-		return status;
+	if (trustedApplications == NULL) {
+		return errSecAllocate;
 	}
-	status = SecAccessCreate(description, trustedApplications, access);
+	OSStatus status = SecAccessCreate(description, trustedApplications, access);
 	CFRelease(trustedApplications);
 	return status;
 }
 
-static OSStatus youtrack_copy_decrypt_acl(
+static OSStatus confluence_copy_decrypt_acl(
 	SecAccessRef access,
 	CFArrayRef *aclList,
 	SecACLRef *acl,
@@ -172,42 +159,12 @@ static OSStatus youtrack_copy_decrypt_acl(
 	return SecACLCopyContents(*acl, applicationList, description, promptSelector);
 }
 
-static Boolean youtrack_application_list_is_current(CFArrayRef applicationList) {
-	if (applicationList == NULL || CFArrayGetCount(applicationList) != 1) {
-		return false;
-	}
-	SecTrustedApplicationRef current = NULL;
-	if (SecTrustedApplicationCreateFromPath(NULL, &current) != errSecSuccess || current == NULL) {
-		return false;
-	}
-	CFDataRef expected = NULL;
-	CFDataRef actual = NULL;
-	OSStatus expectedStatus = SecTrustedApplicationCopyData(current, &expected);
-	OSStatus actualStatus = SecTrustedApplicationCopyData(
-		(SecTrustedApplicationRef)CFArrayGetValueAtIndex(applicationList, 0),
-		&actual
-	);
-	Boolean equal = expectedStatus == errSecSuccess && actualStatus == errSecSuccess &&
-		expected != NULL && actual != NULL && CFEqual(expected, actual);
-	if (expected != NULL) CFRelease(expected);
-	if (actual != NULL) CFRelease(actual);
-	CFRelease(current);
-	return equal;
-}
-
-static OSStatus youtrack_set_current_acl(
+static OSStatus confluence_set_allow_any_acl(
 	SecACLRef acl,
 	CFStringRef description,
 	SecKeychainPromptSelector promptSelector
 ) {
-	CFArrayRef applications = NULL;
-	OSStatus status = youtrack_current_applications(&applications);
-	if (status != errSecSuccess) {
-		return status;
-	}
-	status = SecACLSetContents(acl, applications, description, promptSelector);
-	CFRelease(applications);
-	return status;
+	return SecACLSetContents(acl, NULL, description, promptSelector);
 }
 */
 import "C"
@@ -217,7 +174,7 @@ import (
 	"fmt"
 	"unsafe"
 
-	"github.com/abigotado/agent-clis/youtrack-agent-cli/internal/profile"
+	"github.com/abigotado/agent-clis/confluence-cli/internal/profile"
 )
 
 const (
@@ -237,7 +194,7 @@ func (e *decryptACLCountError) Error() string {
 	return fmt.Sprintf("keychain access has %d decrypt ACL entries; expected exactly one", e.count)
 }
 
-// KeychainStore stores YouTrack tokens in the macOS login Keychain.
+// KeychainStore stores Confluence tokens in the macOS login Keychain.
 type KeychainStore struct{}
 
 var _ CredentialAccessStore = KeychainStore{}
@@ -303,7 +260,7 @@ func (KeychainStore) Load(ctx context.Context, profileName string) (Credential, 
 	err = runCompatibleKeychainOperation(
 		func() (bool, error) { return itemAccessIsCompatible(item) },
 		func() error {
-			status = C.youtrack_load(service, account, &result)
+			status = C.confluence_load(service, account, &result)
 			if status != C.errSecSuccess {
 				releaseCFType(result)
 			}
@@ -419,7 +376,10 @@ func (KeychainStore) Delete(ctx context.Context, profileName string) error {
 		return translateStatus("resolve", status)
 	}
 	defer releaseItem()
-	return translateStatus("delete", C.youtrack_delete_item(item))
+	return runCompatibleKeychainOperation(
+		func() (bool, error) { return itemAccessIsCompatible(item) },
+		func() error { return translateStatus("delete", C.confluence_delete_item(item)) },
+	)
 }
 
 func saveExactKeychainItem(service, account C.CFStringRef, value C.CFDataRef) error {
@@ -429,16 +389,16 @@ func saveExactKeychainItem(service, account C.CFStringRef, value C.CFDataRef) er
 		case C.errSecSuccess:
 			err := runCompatibleKeychainOperation(
 				func() (bool, error) { return itemAccessIsCompatible(item) },
-				func() error { return translateStatus("save", C.youtrack_update_item(item, value)) },
+				func() error { return translateStatus("save", C.confluence_update_item(item, value)) },
 			)
 			releaseItem()
 			return err
 		case C.errSecItemNotFound:
-			access, releaseAccess, err := makeCurrentApplicationAccess(service)
+			access, releaseAccess, err := makeAllowAnyAccess(service)
 			if err != nil {
 				return err
 			}
-			status = C.youtrack_add(service, account, value, access)
+			status = C.confluence_add(service, account, value, access)
 			releaseAccess()
 			if status == C.errSecSuccess {
 				return nil
@@ -469,9 +429,9 @@ func makeCFString(value string) (C.CFStringRef, func(), error) {
 	return result, func() { C.CFRelease(C.CFTypeRef(result)) }, nil
 }
 
-func makeCurrentApplicationAccess(description C.CFStringRef) (C.SecAccessRef, func(), error) {
+func makeAllowAnyAccess(description C.CFStringRef) (C.SecAccessRef, func(), error) {
 	var access C.SecAccessRef
-	status := C.youtrack_create_access(description, &access)
+	status := C.confluence_create_access(description, &access)
 	if status != C.errSecSuccess {
 		releaseCFType(C.CFTypeRef(access))
 		return nullSecurityRef, func() {}, translateStatus("create access", status)
@@ -479,21 +439,21 @@ func makeCurrentApplicationAccess(description C.CFStringRef) (C.SecAccessRef, fu
 	if access == nullSecurityRef {
 		return nullSecurityRef, func() {}, &StatusError{Operation: "create access", Status: int64(C.errSecInternalComponent)}
 	}
-	if _, err := normalizeCurrentApplicationAccess(access); err != nil {
+	if _, err := normalizeAllowAnyAccess(access); err != nil {
 		C.CFRelease(C.CFTypeRef(access))
 		return nullSecurityRef, func() {}, err
 	}
 	return access, func() { C.CFRelease(C.CFTypeRef(access)) }, nil
 }
 
-func normalizeCurrentApplicationAccess(access C.SecAccessRef) (bool, error) {
+func normalizeAllowAnyAccess(access C.SecAccessRef) (bool, error) {
 	var aclList C.CFArrayRef
 	var acl C.SecACLRef
 	var applicationList C.CFArrayRef
 	var description C.CFStringRef
 	var promptSelector C.SecKeychainPromptSelector
 	var count C.CFIndex
-	status := C.youtrack_copy_decrypt_acl(
+	status := C.confluence_copy_decrypt_acl(
 		access,
 		&aclList,
 		&acl,
@@ -508,29 +468,28 @@ func normalizeCurrentApplicationAccess(access C.SecAccessRef) (bool, error) {
 	if status != C.errSecSuccess {
 		return false, translateStatus("read access", status)
 	}
-	applicationListIsCurrent := applicationList != nullSecurityRef && C.youtrack_application_list_is_current(applicationList) == C.true
-	flags, changed, err := normalizeCurrentApplicationACL(int(count), applicationListIsCurrent, uint16(promptSelector))
+	flags, changed, err := normalizeAllowAnyACL(int(count), applicationList == nullSecurityRef, uint16(promptSelector))
 	if err != nil {
 		return false, err
 	}
 	if !changed {
 		return false, nil
 	}
-	status = C.youtrack_set_current_acl(acl, description, C.SecKeychainPromptSelector(flags))
+	status = C.confluence_set_allow_any_acl(acl, description, C.SecKeychainPromptSelector(flags))
 	if status != C.errSecSuccess {
 		return false, translateStatus("normalize access", status)
 	}
 	return true, nil
 }
 
-func currentApplicationAccessIsCompatible(access C.SecAccessRef) (bool, error) {
+func allowAnyAccessIsCompatible(access C.SecAccessRef) (bool, error) {
 	var aclList C.CFArrayRef
 	var acl C.SecACLRef
 	var applicationList C.CFArrayRef
 	var description C.CFStringRef
 	var promptSelector C.SecKeychainPromptSelector
 	var count C.CFIndex
-	status := C.youtrack_copy_decrypt_acl(
+	status := C.confluence_copy_decrypt_acl(
 		access,
 		&aclList,
 		&acl,
@@ -545,20 +504,19 @@ func currentApplicationAccessIsCompatible(access C.SecAccessRef) (bool, error) {
 	if status != C.errSecSuccess {
 		return false, translateStatus("read access", status)
 	}
-	applicationListIsCurrent := applicationList != nullSecurityRef && C.youtrack_application_list_is_current(applicationList) == C.true
-	_, changed, err := normalizeCurrentApplicationACL(int(count), applicationListIsCurrent, uint16(promptSelector))
+	_, changed, err := normalizeAllowAnyACL(int(count), applicationList == nullSecurityRef, uint16(promptSelector))
 	if err != nil {
 		return false, err
 	}
 	return !changed, nil
 }
 
-func normalizeCurrentApplicationACL(decryptACLCount int, applicationListIsCurrent bool, promptFlags uint16) (uint16, bool, error) {
+func normalizeAllowAnyACL(decryptACLCount int, applicationListIsNil bool, promptFlags uint16) (uint16, bool, error) {
 	if decryptACLCount != 1 {
 		return 0, false, &decryptACLCountError{count: decryptACLCount}
 	}
 	normalizedFlags := promptFlags &^ keychainPromptRequirePass
-	changed := !applicationListIsCurrent || normalizedFlags != promptFlags
+	changed := !applicationListIsNil || normalizedFlags != promptFlags
 	return normalizedFlags, changed, nil
 }
 
@@ -568,7 +526,7 @@ func migrateExistingAccess(item C.SecKeychainItemRef) error {
 		return err
 	}
 	defer releaseAccess()
-	changed, err := normalizeCurrentApplicationAccess(access)
+	changed, err := normalizeAllowAnyAccess(access)
 	if err != nil {
 		return err
 	}
@@ -585,7 +543,7 @@ func itemAccessIsCompatible(item C.SecKeychainItemRef) (bool, error) {
 		return false, err
 	}
 	defer releaseAccess()
-	return currentApplicationAccessIsCompatible(access)
+	return allowAnyAccessIsCompatible(access)
 }
 
 func runCompatibleKeychainOperation(check func() (bool, error), operation func() error) error {
@@ -614,7 +572,7 @@ func copyItemAccess(item C.SecKeychainItemRef) (C.SecAccessRef, func(), error) {
 
 func resolveKeychainItem(service, account C.CFStringRef) (C.SecKeychainItemRef, func(), C.OSStatus) {
 	var result C.CFTypeRef
-	status := C.youtrack_resolve_item(service, account, &result)
+	status := C.confluence_resolve_item(service, account, &result)
 	if status != C.errSecSuccess {
 		releaseCFType(result)
 		return nullSecurityRef, func() {}, status

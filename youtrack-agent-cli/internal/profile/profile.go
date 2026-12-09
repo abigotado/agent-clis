@@ -72,6 +72,8 @@ const (
 	CapabilityIssueCreateUserFields Capability = "issue-create-user-fields"
 	CapabilityIssueLink             Capability = "issue-link"
 	CapabilityAttachmentAdd         Capability = "attachment-add"
+	CapabilityIssueUnlink           Capability = "issue-unlink"
+	CapabilityIssueTag              Capability = "issue-tag"
 )
 
 type Executor string
@@ -174,8 +176,13 @@ func requireDecodeEOF(decoder *json.Decoder) error {
 }
 
 // CredentialIdentity hashes the complete canonical non-secret profile
-// identity. Any endpoint, account, capability, executor, assurance, or
-// credential-generation change invalidates bound credentials and policies.
+// identity. Any endpoint, account, executor, assurance, or credential-generation
+// change invalidates bound credentials and policies. Capabilities are part of
+// the hash, but the credential binding recomputes it from the capability list
+// recorded in the credential itself (auth.ValidateCredentialBinding), so
+// capability drift between the profile and its credential is not a binding
+// mismatch. Policies, saved defaults, and operator plans still hash the
+// profile's current capabilities.
 func CredentialIdentity(value Profile) string {
 	type identity struct {
 		Version              int          `json:"version"`
@@ -309,12 +316,14 @@ func ValidateCapabilities(capabilities []Capability) error {
 		CapabilityCommentDelete: 4, CapabilityIssueEdit: 5, CapabilityIssueCreateUserFields: 6,
 		CapabilityIssueLink:     7,
 		CapabilityAttachmentAdd: 8,
+		CapabilityIssueUnlink:   9,
+		CapabilityIssueTag:      10,
 	}
 	previous := -1
 	for _, capability := range capabilities {
 		position, ok := order[capability]
 		if !ok || position <= previous {
-			return invalid("capabilities must be a unique canonical subset ordered read, issue-create, issue-update, comment-add, comment-delete, issue-edit, issue-create-user-fields, issue-link, attachment-add")
+			return invalid("capabilities must be a unique canonical subset ordered read, issue-create, issue-update, comment-add, comment-delete, issue-edit, issue-create-user-fields, issue-link, attachment-add, issue-unlink, issue-tag")
 		}
 		previous = position
 	}
@@ -416,6 +425,10 @@ func capabilityRank(value Capability) int {
 		return 7
 	case CapabilityAttachmentAdd:
 		return 8
+	case CapabilityIssueUnlink:
+		return 9
+	case CapabilityIssueTag:
+		return 10
 	default:
 		return 100
 	}

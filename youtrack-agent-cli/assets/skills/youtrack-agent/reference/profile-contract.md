@@ -25,7 +25,8 @@ explicit-profile contract. No-profile `capabilities` is build-only, so obtain
 the saved write name for its explicit readiness check. Local plan status does
 not consult defaults. Defaults are not repository/environment settings and
 never grant capabilities. A normal re-login preserves selection, but a changed
-configured identity invalidates it. Changing defaults cannot retarget a plan.
+configured identity invalidates it (`profile capabilities set` rebinds the
+slots that still fit the new list). Changing defaults cannot retarget a plan.
 Before presenting CLI remote data, verify the current account and show the profile,
 instance, and account together.
 
@@ -39,7 +40,7 @@ environment variables, profile files, logs, receipts, or repository files. Do
 not inspect or print secret-store values.
 
 Operator-confirmed writes need `rest-best-effort` / `best-effort`, the requested
-`issue-create`, `issue-update`, `comment-add`, `comment-delete`, `issue-edit`, `issue-link` or `attachment-add` capability (a single-user field on `issue.create` also needs `issue-create-user-fields`), a bound credential generation and
+`issue-create`, `issue-update`, `comment-add`, `comment-delete`, `issue-edit`, `issue-link`, `issue-unlink`, `issue-tag` or `attachment-add` capability (a single-user field on `issue.create` also needs `issue-create-user-fields`), a bound credential generation and
 a nonempty current project allowlist. Keep the existing read-only profile
 unchanged. A separate operator-approved `work-write` profile requires its own
 browser login and `auth allow-projects set --profile work-write --project ID:KEY`.
@@ -48,11 +49,17 @@ capabilities. `capabilities --profile NAME -o json` reports local readiness,
 not server rights. Native-presence approval is a different, unavailable mode.
 
 Capabilities use canonical order `read`, `issue-create`, `issue-update`,
-`comment-add`, `comment-delete`, `issue-edit`, `issue-create-user-fields`, `issue-link`, `attachment-add`, omitting unneeded write kinds. Deletion,
-summary/description editing, user fields on creation, issue linking and file attachment are explicit opt-ins. Adding any changes profile identity and invalidates old
-credential/policy/default bindings; re-authenticate and explicitly re-establish
-the exact project allowlist and any stale saved selection with operator
-authorization. Do not edit capabilities or policy as part of an installation
-or silently repair them during a requested deletion. Server permission is
+`comment-add`, `comment-delete`, `issue-edit`, `issue-create-user-fields`, `issue-link`, `attachment-add`, `issue-unlink`, `issue-tag`, omitting unneeded write kinds. Deletion,
+summary/description editing, user fields on creation, issue linking and unlinking, tagging and file attachment are explicit opt-ins. Change them only with
+`profile capabilities set --profile NAME --capability read --capability ...
+--yes` (full replacement list, `--dry-run` first), and only when the operator
+explicitly asked for that profile and that list. It needs no re-login: the
+credential binding covers instance/account/OAuth topology, generation, executor
+and assurance, not capabilities. It keeps the project allowlist (only its
+identity is rebound), rebinds saved defaults that still fit, and leaves a write
+default stale when narrowing to `read`. Existing snapshots and plans of that
+profile become stale, so reconcile unresolved writes first. Never edit
+`profiles.json` by hand, and do not change capabilities or policy as part of an
+installation or silently repair them during a requested deletion. Server permission is
 separate: `Delete Comment` for the bound author's own comment, or
 `Delete Not Own Comment` for another author's comment.

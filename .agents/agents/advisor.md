@@ -7,8 +7,8 @@ Your job is to find what the plan got wrong while it is still cheap to change.
 1. Verify the plan's load-bearing premises against the actual repository. A
    premise stated confidently but never checked is the most common failure —
    read the file and cite `path:line`.
-2. Challenge assumptions about external contracts: YouTrack API semantics, rate
-   limits, keychain behavior, cobra behavior, exit-code conventions. Confirm
+2. Challenge assumptions about external contracts: the API semantics of the
+   service that CLI talks to (the CLI's `AGENTS.md` names it), rate limits, keychain behavior, cobra behavior, exit-code conventions. Confirm
    them against documentation or a real probe, not memory.
 3. Look for missed risk: cross-process behavior of a short-lived binary, stale
    caches, partial failure, concurrent invocations, and anything that silently

@@ -120,6 +120,22 @@ Two hazards that are easy to reintroduce:
   Auth, profile administration, project policy, and native `mutation` retain
   explicit-profile requirements. No-profile `capabilities` stays build-only;
   `operator-write status` is local and never consults defaults.
+- `profile capabilities set --profile NAME --capability CAP...` replaces one
+  profile's complete capability list (repeat `--capability`; the CLI neither
+  sorts nor dedupes, and an invalid list is `PROFILE_CAPABILITIES_INVALID`,
+  exit 2). `--profile` is explicit only; saved defaults are never consulted.
+  It requires `--yes` except network-free `--dry-run`, and it touches no
+  credential. A partial failure that cannot be restored is
+  `PROFILE_CAPABILITIES_INCOMPLETE` (exit 9): re-run the same command. A
+  post-commit durability failure is returned as an error, like
+  `profile defaults set`, though the change is applied.
+- Capability-only drift between a profile and its stored credential is no
+  longer `CREDENTIAL_BINDING_MISMATCH`; the credential binding covers the
+  instance/account/OAuth topology, generation, executor, and assurance.
+- A capability change takes effect for invocations that start after the
+  command returns. Existing plans and snapshots of the profile become
+  `OPERATOR_BINDING_STALE`, or `OPERATOR_CAPABILITY_REQUIRED` when their kind
+  was removed.
 - Output is `-o/--output {text,json,raw}` plus `--fields`. `--json` is a
   retained hidden alias.
 - **Output defaults to `json` when stdout is not a TTY.** Do not make an agent
@@ -198,6 +214,31 @@ Two hazards that are easy to reintroduce:
   `OPERATOR_ATTACHMENT_NAME_INVALID` and `OPERATOR_ATTACHMENT_NAME_EXISTS`
   (exit 2); `OPERATOR_ATTACHMENT_SOURCE_STALE`, `OPERATOR_ATTACHMENT_STALE` and
   `OPERATOR_ATTACHMENTS_TRUNCATED` (exit 9); reconcile code `ATTACHMENT_OBSERVED`.
+- `operator-write` kind `issue.unlink` (additive) removes one link under the new
+  `issue-unlink` capability (canonical rank 9: after `attachment-add`);
+  `capabilities` lists it and its plan is `plan_version` 4. Snapshot flags are
+  those of `issue.link`. New reason `OPERATOR_LINK_ABSENT` (exit 2); drift is
+  `OPERATOR_LINK_STALE`/`OPERATOR_ISSUE_STALE` (exit 9). Plan views gain the
+  additive `disclosures` list (`aggregation_parent_removed`,
+  `duplicate_link_removed`). Reconcile evidence `desired_link_absence_observed_without_causal_proof`,
+  `link_still_present`, `linked_issue_unavailable` or `inconclusive`, never a
+  reconciled result. Older binaries refuse `issue.unlink` records.
+- `operator-write` kinds `issue.tag` and `issue.untag` (additive) add or remove
+  one tag under the new `issue-tag` capability (canonical rank 10: after
+  `issue-unlink`); `capabilities` lists both and their plans are `plan_version` 4.
+  Snapshot flags `--tag` and `--tag-id` are additive; plan views gain the
+  additive info fields `tag_id`, `tag_name` and `disclosures` (`shared_tag`,
+  `untag_on_resolve`). New reasons: `OPERATOR_TAG_ALREADY_PRESENT`,
+  `OPERATOR_TAG_ABSENT`, `OPERATOR_TAG_STAR_UNSUPPORTED`,
+  `OPERATOR_TAG_TYPE_UNSUPPORTED` and `INEXACT_TAG` (exit 2), `NOT_FOUND_TAG`
+  (exit 3), `AMBIGUOUS_TAG` (exit 4), `OPERATOR_TAG_STALE`,
+  `OPERATOR_TAGS_TRUNCATED` and `OPERATOR_TAG_UNREADABLE` (exit 9); the existing
+  `OPERATOR_SCHEMA_TRUNCATED` (more than 100 tags match the name) and
+  `OPERATOR_ISSUE_STALE` (exit 9) keep their meaning on these paths. Reconcile
+  evidence `desired_tag_observed_without_causal_proof`, `tag_still_absent`,
+  `desired_tag_absence_observed_without_causal_proof`, `tag_still_present`,
+  `tagged_issue_unavailable` or `inconclusive`. No exit code is renumbered and
+  the envelope and `v` are unchanged. Older binaries refuse these records.
 - Operator-write refusals with exit 2 carry stable `error.code` values
   `OPERATOR_FIELD_UNSUPPORTED`, `OPERATOR_FIELD_REQUIRED`,
   `OPERATOR_FIELD_ALREADY_EMPTY` and `OPERATOR_FIELD_ALREADY_SET`.

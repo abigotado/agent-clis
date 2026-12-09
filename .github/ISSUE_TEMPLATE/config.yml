@@ -5,7 +5,10 @@ blank_issues_enabled: false
 contact_links:
   - name: Security vulnerability
     url: https://github.com/abigotado/agent-clis/security/advisories/new
-    about: Report privately. This binary holds live YouTrack credentials — never in a public issue.
+    about: Report privately. These binaries hold live YouTrack and Confluence credentials — never in a public issue.
   - name: Command and contract reference
     url: https://github.com/abigotado/agent-clis/blob/main/youtrack-agent-cli/docs/commands.md
+    about: Every command, flag, exit code, and envelope field, generated from the binary.
+  - name: confluence-cli command and contract reference
+    url: https://github.com/abigotado/agent-clis/blob/main/confluence-cli/docs/commands.md
     about: Every command, flag, exit code, and envelope field, generated from the binary.

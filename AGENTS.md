@@ -8,8 +8,9 @@ contract, and most rules here follow from that.
 **Before editing under `youtrack-agent-cli/`, read
 [`youtrack-agent-cli/AGENTS.md`](youtrack-agent-cli/AGENTS.md).** It routes that
 CLI's own rules and gates. The same goes for
-[`core/AGENTS.md`](core/AGENTS.md) before editing under `core/`, the shared
-module the CLIs import.
+[`confluence-cli/AGENTS.md`](confluence-cli/AGENTS.md) before editing under
+`confluence-cli/`, and for [`core/AGENTS.md`](core/AGENTS.md) before editing
+under `core/`, the shared module the CLIs import.
 
 ## Rule router
 

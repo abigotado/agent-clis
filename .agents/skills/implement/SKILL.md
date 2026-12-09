@@ -5,7 +5,7 @@ description: Implement a non-trivial agent-clis change through the complete prov
 
 # Implement agent-clis Change
 
-1. Read `AGENTS.md`, the routed `.agents/rules/`, and the nearest existing
+1. Read `AGENTS.md`, the rules its router lists, and the nearest existing
    command and its tests.
 2. Delegate dependency-ordered planning to `planner`.
 3. For non-trivial scope, obtain `advisor` approval before any edit. If it

@@ -6,6 +6,7 @@ updates:
   # while still surfacing an update promptly.
   - package-ecosystem: gomod
     directories:
+      - "/confluence-cli"
       - "/core"
       - "/youtrack-agent-cli"
     schedule:

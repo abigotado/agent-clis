@@ -43,17 +43,43 @@ RULES = {
 
 # Per-CLI rules live in <cli>/rules/, outside .agents/, because the provider
 # compiler loads everything under .agents/rules/ in every session. Globs are
-# repository-relative and comma-joined, since a mirror holds one list.
+# repository-relative and comma-joined, since a mirror holds one list. A CLI's
+# machine contract is its public API, so cli-contract is scoped to the packages
+# that define and render it, not to every .go file: unrelated work does not pull
+# the whole contract into context.
 CLI_RULES = {
+    "confluence-cli": {
+        "architecture": {
+            "description": "confluence-cli package boundaries and dependency direction.",
+            "always_apply": False,
+            "globs": "confluence-cli/**",
+        },
+        "cli-contract": {
+            "description": "confluence-cli JSON envelope, exit codes, and flag naming contract.",
+            "always_apply": False,
+            "globs": (
+                "confluence-cli/internal/cli/**/*.go,"
+                "confluence-cli/internal/errx/**/*.go,"
+                "confluence-cli/internal/output/**/*.go"
+            ),
+        },
+        "secrets": {
+            "description": "confluence-cli credential storage, request security, and redaction.",
+            "always_apply": False,
+            "globs": "confluence-cli/**",
+        },
+        "testing": {
+            "description": "confluence-cli test boundaries and required cases.",
+            "always_apply": False,
+            "globs": "confluence-cli/**/*_test.go",
+        },
+    },
     "youtrack-agent-cli": {
         "architecture": {
             "description": "youtrack-agent-cli package boundaries and dependency direction.",
             "always_apply": False,
             "globs": "youtrack-agent-cli/**",
         },
-        # The machine contract is the CLI's public API. Scoped to the packages
-        # that define and render it, not to every .go file, so unrelated work
-        # does not pull the whole contract into context.
         "cli-contract": {
             "description": "youtrack-agent-cli JSON envelope, exit codes, and flag naming contract.",
             "always_apply": False,

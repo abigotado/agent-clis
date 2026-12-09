@@ -7,9 +7,9 @@ import (
 	"testing"
 )
 
-func TestNormalizeCurrentApplicationACLRejectsAmbiguousDecryptACLs(t *testing.T) {
+func TestNormalizeAllowAnyACLRejectsAmbiguousDecryptACLs(t *testing.T) {
 	for _, count := range []int{0, 2} {
-		flags, changed, err := normalizeCurrentApplicationACL(count, true, keychainPromptRequirePass)
+		flags, changed, err := normalizeAllowAnyACL(count, true, keychainPromptRequirePass)
 		var countErr *decryptACLCountError
 		if !errors.As(err, &countErr) || countErr.count != count {
 			t.Fatalf("count %d error = %v, want decryptACLCountError", count, err)
@@ -20,24 +20,24 @@ func TestNormalizeCurrentApplicationACLRejectsAmbiguousDecryptACLs(t *testing.T)
 	}
 }
 
-func TestNormalizeCurrentApplicationACLPolicy(t *testing.T) {
+func TestNormalizeAllowAnyACLPolicy(t *testing.T) {
 	const otherPromptFlag uint16 = 1 << 15
 	tests := []struct {
-		name                     string
-		applicationListIsCurrent bool
-		promptFlags              uint16
-		wantFlags                uint16
-		wantChanged              bool
+		name                 string
+		applicationListIsNil bool
+		promptFlags          uint16
+		wantFlags            uint16
+		wantChanged          bool
 	}{
-		{name: "already compatible", applicationListIsCurrent: true, promptFlags: otherPromptFlag, wantFlags: otherPromptFlag},
-		{name: "different application is replaced", promptFlags: otherPromptFlag, wantFlags: otherPromptFlag, wantChanged: true},
-		{name: "passphrase requirement is removed", applicationListIsCurrent: true, promptFlags: otherPromptFlag | keychainPromptRequirePass, wantFlags: otherPromptFlag, wantChanged: true},
+		{name: "already compatible", applicationListIsNil: true, promptFlags: otherPromptFlag, wantFlags: otherPromptFlag},
+		{name: "application allowlist is removed", promptFlags: otherPromptFlag, wantFlags: otherPromptFlag, wantChanged: true},
+		{name: "passphrase requirement is removed", applicationListIsNil: true, promptFlags: otherPromptFlag | keychainPromptRequirePass, wantFlags: otherPromptFlag, wantChanged: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			flags, changed, err := normalizeCurrentApplicationACL(1, tt.applicationListIsCurrent, tt.promptFlags)
+			flags, changed, err := normalizeAllowAnyACL(1, tt.applicationListIsNil, tt.promptFlags)
 			if err != nil {
-				t.Fatalf("normalizeCurrentApplicationACL() error = %v", err)
+				t.Fatalf("normalizeAllowAnyACL() error = %v", err)
 			}
 			if flags != tt.wantFlags || changed != tt.wantChanged {
 				t.Fatalf("result = flags:%#x changed:%t, want flags:%#x changed:%t", flags, changed, tt.wantFlags, tt.wantChanged)

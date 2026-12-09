@@ -15,9 +15,9 @@ distribution channels:
   official YouTrack Remote MCP with an explicit six-tool allowlist.
 - The **standard macOS edition** is available as a source-built Homebrew
   Formula. Homebrew compiles the standard CLI locally with
-  `CGO_ENABLED=1`, so OAuth credentials remain in the native
-  Security.framework Keychain. This channel needs neither an Apple Developer
-  membership nor a signed/notarized application bundle.
+  `CGO_ENABLED=1`, so OAuth credentials remain in the native macOS Keychain,
+  reached through the shared core secret store. This channel needs neither an
+  Apple Developer membership nor a signed/notarized application bundle.
 
 The portable archive has no local OAuth or token storage, REST client,
 journal, mutation command, native helper, or Homebrew package. That is a
@@ -78,15 +78,31 @@ youtrack-agent-cli auth login --profile work -o json
 youtrack-agent-cli auth status --profile work --check -o json
 ```
 
-The installer never reads, copies, or migrates credentials. After a Formula
-Cellar upgrade, an existing credential may require an explicit ACL rebind:
+The installer never reads, copies, or migrates credentials. Credentials go
+through the shared core secret store. A credential saved by a build before
+v0.13.0 needs a one-time transition per profile. The recommended path is to log
+in again (`auth login --profile work --yes`) and revoke the old token. The alternative is an explicit ACL rebind:
 
 ```bash
-youtrack-agent-cli auth migrate-keychain --profile work --yes -o json
+youtrack-agent-cli auth migrate-keychain --profile work --yes --timeout 5m -o json
 ```
 
-Run that command only for the named profile when the CLI reports that its
+That command shows one system dialog; choose **Allow**, never **Always Allow**.
+Run it only for the named profile, and only when the CLI reports that its
 existing Keychain item needs migration. It does not print the credential.
+Later signed upgrades need no migration. An ad hoc or source build
+(`go install`, `go build`, and the source-built Formula until a signed Formula
+ships) has a new identity after each rebuild, so each rebuild or Formula
+upgrade needs a re-login or a migrate.
+
+Inside a sandbox that blocks Keychain writes, commands report
+`CREDENTIAL_STORE_UNAVAILABLE` or `CREDENTIAL_STORE_READ_ONLY` with exit 8. The
+operator must run the command outside the sandbox; do not re-authenticate.
+`CREDENTIAL_STORE_READ_ONLY` is limited to the write statuses that mean a
+read-only or sandboxed store (100001, -61, -25292). Any other refused write,
+such as a missing default keychain, reports `CREDENTIAL_STORE_UNAVAILABLE` with
+a neutral hint: run `auth status --profile NAME` and report the failure to the
+operator.
 See [Homebrew](docs/homebrew.md) for support boundaries and the future Cask
 channels.
 
@@ -132,7 +148,8 @@ there is no first/only-profile, environment-variable, or repository fallback.
 
 Defaults bind the profile's configured instance, account, OAuth topology,
 capabilities, and executor, but not its replaceable credential generation.
-Re-login alone preserves selection; changing that configuration or removing the
+Re-login alone preserves selection; `profile capabilities set` rebinds a slot
+that still fits the new list. Changing other configuration or removing the
 profile makes the selection stale. The CLI refuses it before credential/network
 access; explicitly reselect or clear it. Changing the write default never
 retargets a prepared snapshot or plan. Confirmation and project policy remain
@@ -155,6 +172,25 @@ without `--profile` remains build-only; pass the saved write name from
 `profile defaults show` for local readiness. `operator-write status` remains a
 local plan read and does not consult defaults. A stale plan/default requires an
 explicit decision, not a retry on another profile.
+
+## Changing a profile's capabilities
+
+```bash
+youtrack-agent-cli profile capabilities set --profile work-write --capability read --capability issue-update --capability issue-edit --dry-run
+youtrack-agent-cli profile capabilities set --profile work-write --capability read --capability issue-update --capability issue-edit --yes
+```
+
+The command replaces one explicitly named profile's complete capability list
+(`read` first, canonical order, each value once; an invalid list is
+`PROFILE_CAPABILITIES_INVALID`, exit 2). It works on an authenticated profile
+without logout or re-login and never reads or writes the credential: the
+credential binding covers instance/account/OAuth topology, generation, executor
+and assurance, not capabilities. The project allowlist is kept (only its
+identity is rebound) and saved defaults that still fit are rebound; narrowing
+to `read` leaves a write default stale. Existing snapshots and plans of the
+profile become stale, so reconcile unresolved writes first. It requires `--yes`
+except for network-free `--dry-run`. `PROFILE_CAPABILITIES_INCOMPLETE` (exit 9)
+means re-run the same command.
 
 ## Read plane
 
@@ -200,10 +236,12 @@ Returned pages establish neither currentness, complete history, nor
 reconciliation evidence. Portable and macOS identity editions remain
 Remote-MCP-only.
 
-The standard CLI adds issue links through `operator-write` (`issue.link`, below)
-but does not remove links or manage tags. The MCP connector's write tools are
-outside this CLI's guarded write path and may be used beside it, for example to
-remove a link or manage tags; one operation never runs through both.
+The standard CLI adds issue links through `operator-write` (`issue.link`, below),
+removes them (`issue.unlink`) and adds or removes tags (`issue.tag`,
+`issue.untag`) through the same path. The MCP connector's write tools are
+outside this CLI's guarded write path and may still be used beside it, for
+example when the profile lacks the capability or the CLI is unavailable; one
+operation never runs through both.
 
 ## Operator-confirmed writes
 
@@ -227,7 +265,7 @@ content. If the payload or target still needs a decision, ask
 once before sending. Plan schemas v2, v3, v4 and v5 have no wall-clock expiry, so a delayed
 reply does not require a new plan. The 15-minute snapshot-to-prepare window
 and live stale-state checks remain; legacy v1 plans keep their original expiry.
-`issue.link` adds one link between two existing issues (both projects allowlisted, link entry taken from the server, a Subtask child that already has a parent refused) under a separate `issue-link` capability (existing profiles gain no authority); its plans are v4. `issue.edit` replaces the summary and/or description of one exact issue under a separate `issue-edit` capability (existing profiles gain no authority), with a current-text hash precondition; its plans are v4. `attachment.add` uploads one local file (png/jpeg/gif/webp/pdf, up to 10 MiB) to one exact issue under a separate `attachment-add` capability (existing profiles gain no authority; re-login needed); its plans are v4 and its REST contract is verified against JetBrains docs only, not a live instance. New `issue.create` and `comment.add` plans are v5 (text sent verbatim; v5 comment text must have no surrounding whitespace or carriage return; reconcile of a v5 write whose ID was not kept matches by content and only reports an observation without causal proof), `issue.update` plans are v4, and deletion alone prepares v3. `issue.create` can also set or clear (`--clear-field`, `--clear-field-id`) a single-user field such as Assignee under a separate `issue-create-user-fields` capability (existing profiles gain no authority; State/Enum set and clear need only `issue-create`); YouTrack may refill a cleared field, which reconcile reports as `matching_issue_observed_fields_differ`. Existing v2 and v4 plans, with the footer they were frozen with, are still accepted. All
+`issue.link` adds one link between two existing issues (both projects allowlisted, link entry taken from the server, a Subtask child that already has a parent refused) under a separate `issue-link` capability (existing profiles gain no authority); its plans are v4. `issue.unlink` removes one existing link (both projects allowlisted; `OPERATOR_LINK_ABSENT` when there is nothing to remove) under a separate `issue-unlink` capability, and `issue.tag` / `issue.untag` add or remove one tag on one exact issue under a separate `issue-tag` capability (existing profiles gain neither; add it with `profile capabilities set`); their plans are v4, their REST contract is verified against JetBrains docs only, not a live instance, and each plan view carries `disclosures` to tell the operator before applying. `issue.edit` replaces the summary and/or description of one exact issue under a separate `issue-edit` capability (existing profiles gain no authority), with a current-text hash precondition; its plans are v4. `attachment.add` uploads one local file (png/jpeg/gif/webp/pdf, up to 10 MiB) to one exact issue under a separate `attachment-add` capability (existing profiles gain no authority; add it with `profile capabilities set`); its plans are v4 and its REST contract is verified against JetBrains docs only, not a live instance. New `issue.create` and `comment.add` plans are v5 (text sent verbatim; v5 comment text must have no surrounding whitespace or carriage return; reconcile of a v5 write whose ID was not kept matches by content and only reports an observation without causal proof), `issue.update` plans are v4, and deletion alone prepares v3. `issue.create` can also set or clear (`--clear-field`, `--clear-field-id`) a single-user field such as Assignee under a separate `issue-create-user-fields` capability (existing profiles gain no authority; State/Enum set and clear need only `issue-create`); YouTrack may refill a cleared field, which reconcile reports as `matching_issue_observed_fields_differ`. Existing v2 and v4 plans, with the footer they were frozen with, are still accepted. All
 historical formats retain their original bytes and hashes. A lost DELETE
 response requires GET-only reconciliation: a missing comment or `404` does not
 prove deletion and never authorizes a retry.

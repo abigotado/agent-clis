@@ -19,7 +19,7 @@ CHECKOUT_STEP = {
 # Release builds must not restore mutable caches.
 SETUP_GO_STEP = {
   "name" => "Set up Go",
-  "uses" => "actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e",
+  "uses" => "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
   "with" => {
     "go-version-file" => "youtrack-agent-cli/go.mod",
     "cache" => false,
@@ -183,6 +183,7 @@ RESERVED = %w[.github/workflows/tap.yaml .github/workflows/tap.yml].freeze
 SCAN_EXEMPT = %w[
   .github/scripts/verify-portable-release-policy.rb
   .github/scripts/verify-portable-release-policy_test.rb
+  .github/scripts/verify-confluence-cli-release-config_test.rb
 ].freeze
 # Files under tools/sign-release that drive `gh` to upload and publish, by exact
 # path, exempt from the `gh api|release` alternative of the publication-action
