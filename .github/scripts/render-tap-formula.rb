@@ -169,7 +169,7 @@ module TapFormula
     raise Error, "template does not use the tokens: #{missing.join(', ')}" unless missing.empty?
 
     rendered = template.gsub(TOKEN) { values.fetch(Regexp.last_match(1)) }
-    raise Error, "rendered formula still holds an @@ token" if rendered.match?(TOKEN)
+    raise Error, "rendered formula still holds @@" if rendered.include?("@@")
 
     rendered
   end
