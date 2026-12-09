@@ -712,6 +712,7 @@ CI_GORELEASER_STEPS = {
       ruby .github/scripts/verify-portable-release-policy_test.rb
       ruby .github/scripts/verify-portable-release-policy.rb youtrack-agent-cli/.goreleaser.yaml .
       ruby .github/scripts/ci-changes_test.rb
+      ruby .github/scripts/render-tap-formula_test.rb
       bash .github/scripts/pre-push_test.sh
     SH
   },

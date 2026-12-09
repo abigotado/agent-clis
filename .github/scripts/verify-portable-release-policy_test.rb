@@ -175,6 +175,19 @@ class VerifyPortableReadOnlyReleasePolicyTest < Minitest::Test
     assert_includes stderr, "not the pinned step"
   end
 
+  def test_rejects_a_repo_step_that_drops_or_reorders_the_renderer_test
+    line = "          ruby .github/scripts/render-tap-formula_test.rb\n"
+    assert_includes REAL_CI, line
+    dropped = REAL_CI.sub(line, "")
+    after_pre_push = REAL_CI.sub(line, "").sub("          bash .github/scripts/pre-push_test.sh\n", "          bash .github/scripts/pre-push_test.sh\n#{line}")
+    [dropped, after_pre_push].each do |ci|
+      refute_equal REAL_CI, ci
+      success, stderr = verify(CONFIG, {}, ci: ci)
+      refute success
+      assert_includes stderr, "job repo has a GoReleaser step that is not the pinned step: Release policy and change selection"
+    end
+  end
+
   def test_rejects_the_rehearsal_in_another_working_directory
     step_level = REAL_CI.sub(REHEARSAL_NAME, "#{REHEARSAL_NAME}        working-directory: alternate\n")
     job_level = REAL_CI.sub("        working-directory: youtrack-agent-cli\n", "        working-directory: alternate\n")
@@ -448,6 +461,72 @@ class VerifyPortableReadOnlyReleasePolicyTest < Minitest::Test
     assert_includes stderr, ".github/workflows/tap.yaml must equal the approved publisher"
   end
 
+  def refuses_tap_change(label, from, to)
+    assert_includes TAP, from, label
+    changed = TAP.sub(from, to)
+    refute_equal TAP, changed, label
+    success, stderr = verify(CONFIG, {}, tap: changed)
+    refute success, label
+    assert_includes stderr, ".github/workflows/tap.yaml must equal the approved publisher", label
+  end
+
+  def test_rejects_a_tap_tag_check_that_accepts_the_core_module
+    refuses_tap_change("job if", "startsWith(github.event.release.tag_name, 'youtrack-agent-cli/v')",
+                       "startsWith(github.event.release.tag_name, 'youtrack-agent-cli/v') || startsWith(github.event.release.tag_name, 'core/v')")
+    refuses_tap_change("job if replaced", "startsWith(github.event.release.tag_name, 'youtrack-agent-cli/v')",
+                       "startsWith(github.event.release.tag_name, 'core/v')")
+    refuses_tap_change("tag regex", %q(grep -Eq "^${prefix}0\.[0-9]+\.[0-9]+\$"),
+                       %q(grep -Eq "^(core/v|${prefix})0\.[0-9]+\.[0-9]+\$"))
+    refuses_tap_change("prefix source", %q(prefix="$(jq -er --arg cli "${cli}" '.clis[$cli].tag_prefix' "${config}")"),
+                       %q(prefix="core/v"))
+  end
+
+  def test_rejects_the_tap_secret_or_environment_in_the_verify_job
+    refuses_tap_change("secret in verify env", "      GH_TOKEN: ${{ github.token }}
+",
+                       "      GH_TOKEN: ${{ github.token }}
+      TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
+")
+    refuses_tap_change("secret replaces the verify token", "      GH_TOKEN: ${{ github.token }}
+",
+                       "      GH_TOKEN: ${{ secrets.TAP_TOKEN }}
+")
+    refuses_tap_change("environment in verify", "    runs-on: macos-15\n", "    runs-on: macos-15\n    environment: tap\n")
+    refuses_tap_change("secret in a verify step", "          set -euo pipefail\n          config=tools/sign-release/config.json\n          cli=youtrack-agent-cli\n          repository=",
+                       "          set -euo pipefail\n          export T=${{ secrets.TAP_TOKEN }}\n          config=tools/sign-release/config.json\n          cli=youtrack-agent-cli\n          repository=")
+  end
+
+  def test_rejects_id_token_or_attestation_permissions_anywhere_in_the_tap_workflow
+    top = "permissions:\n  contents: read\n\nconcurrency:"
+    verify_job = "    timeout-minutes: 30\n    permissions:\n      contents: read\n"
+    pr_job = "    environment: tap\n    permissions:\n      contents: read\n"
+    { top => "top", verify_job => "verify", pr_job => "pr" }.each do |from, where|
+      %w[id-token attestations].each do |permission|
+        refuses_tap_change("#{permission} on #{where}", from, from.sub("contents: read\n", "contents: read\n#{'  ' * (from.start_with?('permissions') ? 1 : 3)}#{permission}: write\n"))
+      end
+    end
+    refuses_tap_change("attestation action", "      - name: Upload the formula\n",
+                       "      - name: Attest\n        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8\n        with:\n          subject-path: formula-out/\n\n      - name: Upload the formula\n")
+  end
+
+  def test_rejects_an_unpinned_or_unapproved_action_in_the_tap_workflow
+    checkout = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+    refuses_tap_change("tag instead of sha", checkout, "actions/checkout@v7")
+    refuses_tap_change("branch instead of sha", checkout, "actions/checkout@main")
+    refuses_tap_change("no revision", checkout, "actions/checkout")
+    refuses_tap_change("short sha", checkout, "actions/checkout@3d3c42e")
+    refuses_tap_change("other sha", checkout, "actions/checkout@#{'c' * 40}")
+    refuses_tap_change("unapproved action", checkout, "actions/cache@#{'c' * 40}")
+    refuses_tap_change("upload-artifact unpinned", "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", "actions/upload-artifact@v7")
+    refuses_tap_change("download-artifact unpinned", "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", "actions/download-artifact@v8")
+  end
+
+  def test_rejects_a_checkout_that_persists_credentials_in_the_tap_workflow
+    success, stderr = verify(CONFIG, {}, tap: TAP.sub("persist-credentials: false", "persist-credentials: true"))
+    refute success
+    assert_includes stderr, "tap.yaml has an actions/checkout step without persist-credentials: false"
+  end
+
   def test_rejects_a_deployment_environment_outside_the_tap_publisher
     changed = MINIMAL_CI.sub("  ci-ok:\n", "  deploy:\n    environment: tap\n    runs-on: ubuntu-latest\n    steps:\n      - run: \"true\"\n  ci-ok:\n").sub("needs: [changes]", "needs: [changes, deploy]")
     refute_equal MINIMAL_CI, changed
@@ -462,6 +541,30 @@ class VerifyPortableReadOnlyReleasePolicyTest < Minitest::Test
     success, stderr = verify(CONFIG, { template => formula })
     assert success, stderr
     ["youtrack-agent-cli/packaging/homebrew/other.rb.tmpl", ".github/scripts/formula.rb"].each do |path|
+      success, stderr = verify(CONFIG, { path => formula })
+      refute success, path
+      assert_includes stderr, "#{path} contains formula text outside #{template}"
+    end
+  end
+
+  def test_refuses_a_cask_or_formula_directory_file_of_any_content
+    ["Casks/youtrack-agent-cli.rb", "Cask/youtrack-agent-cli.rb", "youtrack-agent-cli/Casks/x.rb", "Formula/x.rb"].each do |path|
+      success, stderr = verify(CONFIG, { path => "# not a class\n" })
+      refute success, path
+      assert_includes stderr, "Homebrew Formula/Cask is forbidden: #{path}"
+    end
+  end
+
+  def test_refuses_formula_text_in_a_second_copy_anywhere_in_the_scan_surface
+    formula = "module X\n  class YoutrackAgentCli < Formula\n  end\nend\n"
+    template = "youtrack-agent-cli/packaging/homebrew/youtrack-agent-cli.rb.tmpl"
+    [
+      "youtrack-agent-cli/packaging/homebrew/youtrack-agent-cli.rb",
+      "youtrack-agent-cli/packaging/homebrew/sub/youtrack-agent-cli.rb.tmpl",
+      "tools/sign-release/formula.rb.tmpl",
+      "packaging/formula.rb",
+      ".github/workflows/formula.txt",
+    ].each do |path|
       success, stderr = verify(CONFIG, { path => formula })
       refute success, path
       assert_includes stderr, "#{path} contains formula text outside #{template}"
