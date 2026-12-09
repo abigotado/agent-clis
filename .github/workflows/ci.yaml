@@ -637,6 +637,81 @@ jobs:
             exit 1
           fi
 
+      # The commands of release.yaml's build-darwin job, run unsigned and
+      # without an upload on every change, so the cgo cross build, the
+      # deployment target, the Rosetta run and the archive layout fail here and
+      # not on a tag. Keep the two in step.
+      - name: Darwin release build rehearsal
+        if: runner.os == 'macOS'
+        env:
+          CGO_ENABLED: "1"
+          GOTOOLCHAIN: local
+          MACOSX_DEPLOYMENT_TARGET: "13.0"
+        run: |
+          set -euo pipefail
+          export CLI_VERSION=0.0.0
+          release_commit="$(git rev-parse HEAD)"
+          commit_time="$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ "${release_commit}")"
+          module=github.com/abigotado/agent-clis/youtrack-agent-cli
+          core_version="$(go mod edit -json | jq -r '.Require[] | select(.Path == "github.com/abigotado/agent-clis/core") | .Version')"
+          test -n "${core_version}"
+          echo "sdk $(xcrun --show-sdk-version)"
+          clang --version
+          arch -x86_64 /usr/bin/true || { echo "::error::Rosetta is missing; the amd64 binary cannot run"; exit 1; }
+          rm -rf dist/darwin dist/stage
+          mkdir -p dist/darwin
+          for arch in amd64 arm64; do
+            case "${arch}" in
+              amd64) lipo_arch=x86_64; run=(arch -x86_64) ;;
+              arm64) lipo_arch=arm64; run=(arch -arm64) ;;
+            esac
+            stage="dist/stage/${arch}"
+            binary="${stage}/youtrack-agent-cli"
+            mkdir -p "${stage}"
+            GOOS=darwin GOARCH="${arch}" go build -trimpath \
+              -ldflags "-extldflags=-Wl,-adhoc_codesign -X ${module}/internal/cli.releaseVersion=v${CLI_VERSION} -X ${module}/internal/cli.releaseCommit=${release_commit} -X ${module}/internal/cli.releaseCommitTime=${commit_time}" \
+              -o "${binary}" ./cmd/youtrack-agent-cli
+            signature="$(codesign -dv "${binary}" 2>&1)"
+            grep -Eq 'flags=0x[0-9a-f]+\(adhoc,linker-signed\)' <<<"${signature}"
+            test "$(lipo -archs "${binary}")" = "${lipo_arch}"
+            test "$(vtool -show-build "${binary}" | awk '$1 == "minos" { print $2 }')" = "${MACOSX_DEPLOYMENT_TARGET}"
+            linked="$(otool -L "${binary}")"
+            grep -Fq '/Security.framework/' <<<"${linked}"
+            if grep -aFq '/usr/bin/security' "${binary}"; then
+              echo "::error::the ${arch} binary contains the forbidden security subprocess path"
+              exit 1
+            fi
+            modules="$(go version -m "${binary}")"
+            awk -v want="${core_version}" '$1 == "dep" && $2 == "github.com/abigotado/agent-clis/core" && $3 == want { found = 1 } END { exit !found }' <<<"${modules}"
+            report="$("${run[@]}" "${binary}" version -o json)"
+            test "$(jq -r '.data.version' <<<"${report}")" = "v${CLI_VERSION}"
+            test "$(jq -r '.data.commit' <<<"${report}")" = "${release_commit}"
+            test "$(jq -r '.data.commit_time' <<<"${report}")" = "${commit_time}"
+            test "$(jq -r '.data.arch' <<<"${report}")" = "${arch}"
+            cp LICENSE README.md "${stage}/"
+            archive="dist/darwin/youtrack-agent-cli_${CLI_VERSION}_darwin_${arch}.tar.gz"
+            COPYFILE_DISABLE=1 tar --no-mac-metadata -czf "${archive}" -C "${stage}" LICENSE README.md youtrack-agent-cli
+            test "$(tar -tzf "${archive}" | LC_ALL=C sort | tr '\n' ' ')" = "LICENSE README.md youtrack-agent-cli "
+          done
+          (
+            cd dist/darwin
+            shasum -a 256 "youtrack-agent-cli_${CLI_VERSION}_darwin_amd64.tar.gz" "youtrack-agent-cli_${CLI_VERSION}_darwin_arm64.tar.gz" > checksums-darwin.txt
+            shasum -a 256 -c checksums-darwin.txt
+          )
+
+      - name: Darwin Mach-O stream rehearsal
+        if: runner.os == 'macOS'
+        working-directory: tools/sign-release
+        env:
+          GOTOOLCHAIN: local
+        run: |
+          set -euo pipefail
+          export CLI_VERSION=0.0.0
+          dist="${GITHUB_WORKSPACE}/youtrack-agent-cli/dist"
+          for arch in amd64 arm64; do
+            go run -mod=readonly ./cmd/machodigest -o "${dist}/darwin/youtrack-agent-cli_${CLI_VERSION}_darwin_${arch}.machostream" "${dist}/stage/${arch}/youtrack-agent-cli"
+          done
+
       - name: macOS identity-only developer build modes
         if: runner.os == 'macOS'
         run: |
