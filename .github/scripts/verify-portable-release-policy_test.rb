@@ -598,6 +598,8 @@ class VerifyPortableReadOnlyReleasePolicyTest < Minitest::Test
     [
       ["^net/http(/|$)|", ""],
       ["youtrack)(/|$)|", "youtrack)$|"],
+      ["|^github\\.com/abigotado/agent-clis/core(/|$)", ""],
+      ["|^github\\.com/godbus/", ""],
     ].each do |from, to|
       changed = RELEASE.sub(from, to)
       refute_equal RELEASE, changed, from
@@ -616,9 +618,12 @@ class VerifyPortableReadOnlyReleasePolicyTest < Minitest::Test
       github.com/abigotado/agent-clis/youtrack-agent-cli/internal/youtrack
       github.com/abigotado/agent-clis/youtrack-agent-cli/internal/youtrack/sub
       github.com/abigotado/agent-clis/youtrack-agent-cli/internal/oauth
+      github.com/abigotado/agent-clis/core github.com/abigotado/agent-clis/core/secretstore
+      github.com/godbus/dbus/v5
     ].each { |package| assert_match regexp, package }
     %w[net net/url github.com/abigotado/agent-clis/youtrack-agent-cli/internal/profile
-       github.com/abigotado/agent-clis/youtrack-agent-cli/internal/youtrackish].each { |package| refute_match regexp, package }
+       github.com/abigotado/agent-clis/youtrack-agent-cli/internal/youtrackish
+       github.com/abigotado/agent-clis/coreish].each { |package| refute_match regexp, package }
   end
 
   def test_rejects_a_goreleaser_mention_in_job_level_keys
@@ -668,7 +673,8 @@ class VerifyPortableReadOnlyReleasePolicyTest < Minitest::Test
   end
 
   def test_rejects_widening_the_attest_job_permissions
-    refuses_release_change("      attestations: write\n", "      attestations: write\n      contents: write\n")
+    refuses_release_change("      contents: read\n      id-token: write\n", "      contents: write\n      id-token: write\n")
+    refuses_release_change("      attestations: write\n", "      attestations: write\n      actions: write\n")
   end
 
   def test_rejects_mach_o_streams_in_the_public_draft

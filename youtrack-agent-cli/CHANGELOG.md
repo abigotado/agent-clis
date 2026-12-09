@@ -77,4 +77,4 @@ No exit code was renumbered and the envelope is unchanged.
   still requires `--yes` and refuses `--dry-run`.
 
 The full list is in the credential store section of
-[docs/contract.md](docs/contract.md).
+[docs/contract.md](https://github.com/abigotado/agent-clis/blob/main/youtrack-agent-cli/docs/contract.md).
