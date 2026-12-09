@@ -642,4 +642,64 @@ class VerifyPortableReadOnlyReleasePolicyTest < Minitest::Test
     refute success
     assert_match(/not the pinned step|must keep defaults/, stderr)
   end
+
+  def refuses_release_change(from, to)
+    changed = RELEASE.sub(from, to)
+    refute_equal RELEASE, changed
+    success, stderr = verify(CONFIG, {}, release: changed)
+    refute success
+    assert_includes stderr, "must equal the approved publisher"
+  end
+
+  def test_rejects_id_token_write_on_the_unsigned_darwin_build_job
+    refuses_release_change("    runs-on: macos-15\n    timeout-minutes: 45\n    permissions:\n      contents: read\n",
+                           "    runs-on: macos-15\n    timeout-minutes: 45\n    permissions:\n      contents: read\n      id-token: write\n")
+  end
+
+  def test_rejects_a_floating_macos_runner_for_the_darwin_build
+    refuses_release_change("runs-on: macos-15", "runs-on: macos-latest")
+  end
+
+  def test_rejects_an_attest_step_that_is_not_the_pinned_revision
+    pinned = "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8"
+    ["actions/attest-build-provenance@v4", "actions/attest-build-provenance@#{'b' * 40}"].each do |replacement|
+      refuses_release_change(pinned, replacement)
+    end
+  end
+
+  def test_rejects_widening_the_attest_job_permissions
+    refuses_release_change("      attestations: write\n", "      attestations: write\n      contents: write\n")
+  end
+
+  def test_rejects_mach_o_streams_in_the_public_draft
+    refuses_release_change("            artifacts/checksums-darwin.txt \\\n",
+                           "            artifacts/checksums-darwin.txt \\\n            \"artifacts/youtrack-agent-cli_${CLI_VERSION}_darwin_amd64.machostream\" \\\n")
+    refuses_release_change("      - name: Verify the exact files and checksums\n        working-directory: artifacts\n",
+                           "      - name: Download the Mach-O streams\n        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: darwin-machostreams\n          path: artifacts\n\n      - name: Verify the exact files and checksums\n        working-directory: artifacts\n")
+  end
+
+  def test_rejects_oidc_permissions_and_secrets_in_ci_jobs
+    [
+      ["    runs-on: ubuntu-latest\n    steps:\n      - name: Git Checkout\n",
+       "    runs-on: ubuntu-latest\n    permissions:\n      id-token: write\n    steps:\n      - name: Git Checkout\n",
+       "has nested workflow permissions"],
+      ["    name: Repository layout, workflows, and harness\n",
+       "    name: Repository layout, workflows, and harness\n    env:\n      TOKEN: ${{ secrets.SIGNING_KEY }}\n",
+       "forbidden secrets context"],
+    ].each do |from, to, message|
+      changed = REAL_CI.sub(from, to)
+      refute_equal REAL_CI, changed
+      success, stderr = verify(CONFIG, {}, ci: changed)
+      refute success, message
+      assert_includes stderr, message
+    end
+  end
+
+  def test_rejects_id_token_at_the_top_level_of_ci
+    changed = REAL_CI.sub("permissions:\n  contents: read\n", "permissions:\n  contents: read\n  id-token: write\n")
+    refute_equal REAL_CI, changed
+    success, stderr = verify(CONFIG, {}, ci: changed)
+    refute success
+    assert_includes stderr, "must set read-only permissions"
+  end
 end
