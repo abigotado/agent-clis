@@ -554,10 +554,10 @@ class VerifyPortableReadOnlyReleasePolicyTest < Minitest::Test
     assert_equal({ "contents" => "read" }, workflow.fetch("permissions"))
     assert_equal({ "push" => { "tags" => ["youtrack-agent-cli/v0.*"] } }, workflow.fetch(true))
     assert_equal "verify", workflow.fetch("jobs").fetch("build").fetch("needs")
-    assert_equal %w[verify build], workflow.fetch("jobs").fetch("draft").fetch("needs")
+    assert_equal %w[verify build build-darwin attest], workflow.fetch("jobs").fetch("draft").fetch("needs")
     assert_equal({ "contents" => "write" }, workflow.fetch("jobs").fetch("draft").fetch("permissions"))
     refute workflow.fetch("jobs").fetch("build").key?("permissions")
-    assert_equal 2, RELEASE.scan("persist-credentials: false").length
+    assert_equal 3, RELEASE.scan("persist-credentials: false").length
     refute_match(/homebrew|xattr|secrets\./i, RELEASE)
     assert_includes RELEASE, "-tags portable_readonly"
     assert_includes RELEASE, "--draft --verify-tag"
@@ -597,7 +597,7 @@ class VerifyPortableReadOnlyReleasePolicyTest < Minitest::Test
   def test_rejects_weakening_the_portable_boundary_check
     [
       ["^net/http(/|$)|", ""],
-      ["youtrack)(/|$)\x27", "youtrack)$\x27"],
+      ["youtrack)(/|$)|", "youtrack)$|"],
     ].each do |from, to|
       changed = RELEASE.sub(from, to)
       refute_equal RELEASE, changed, from

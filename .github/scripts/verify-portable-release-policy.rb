@@ -42,7 +42,7 @@ VERIFY_BOUNDARY_RUN = <<~'SH'
   deps="$(go list -tags portable_readonly -deps ./cmd/youtrack-agent-cli)"
   test -n "${deps}"
   rc=0
-  forbidden="$(grep -E '^net/http(/|$)|/internal/(approval|auth|application|intent|journal|mutation|oauth|oauthrecovery|operatorwrite|writepolicy|youtrack)(/|$)' <<<"${deps}")" || rc=$?
+  forbidden="$(grep -E '^net/http(/|$)|/internal/(approval|auth|application|intent|journal|mutation|oauth|oauthrecovery|operatorwrite|writepolicy|youtrack)(/|$)|^github\.com/abigotado/agent-clis/core(/|$)|^github\.com/godbus/' <<<"${deps}")" || rc=$?
   test "${rc}" -le 1
   if [ -n "${forbidden}" ]; then echo "portable build links forbidden packages:" >&2; echo "${forbidden}" >&2; exit 1; fi
   go build -tags portable_readonly -o "${RUNNER_TEMP}/portable-readonly" ./cmd/youtrack-agent-cli
@@ -94,10 +94,13 @@ REVERIFY_DRAFT_RUN = <<~'SH'
 SH
 VERIFY_FILES_RUN = <<~'SH'
   set -euo pipefail
-  archives="$(printf '%s\n' "youtrack-agent-cli_${CLI_VERSION}_linux_amd64.tar.gz" "youtrack-agent-cli_${CLI_VERSION}_linux_arm64.tar.gz" | LC_ALL=C sort)"
-  test "$(find . -mindepth 1 -not -name checksums.txt -printf '%P\n' | LC_ALL=C sort)" = "${archives}"
-  test "$(awk '{print $2}' checksums.txt | LC_ALL=C sort)" = "${archives}"
+  linux="$(printf '%s\n' "youtrack-agent-cli_${CLI_VERSION}_linux_amd64.tar.gz" "youtrack-agent-cli_${CLI_VERSION}_linux_arm64.tar.gz" | LC_ALL=C sort)"
+  darwin="$(printf '%s\n' "youtrack-agent-cli_${CLI_VERSION}_darwin_amd64.tar.gz" "youtrack-agent-cli_${CLI_VERSION}_darwin_arm64.tar.gz" | LC_ALL=C sort)"
+  test "$(find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort)" = "$(printf '%s\n%s\n%s\n%s\n' "${linux}" "${darwin}" checksums.txt checksums-darwin.txt | LC_ALL=C sort)"
+  test "$(awk '{print $2}' checksums.txt | LC_ALL=C sort)" = "${linux}"
+  test "$(awk '{print $2}' checksums-darwin.txt | LC_ALL=C sort)" = "${darwin}"
   sha256sum --check --strict checksums.txt
+  sha256sum --check --strict checksums-darwin.txt
 SH
 CREATE_DRAFT_RUN = <<~'SH'
   set -euo pipefail
@@ -106,11 +109,24 @@ CREATE_DRAFT_RUN = <<~'SH'
     echo "a release already exists for ${GITHUB_REF_NAME}" >&2
     exit 1
   fi
-  printf '%s\n' "Portable read-only archives of youtrack-agent-cli ${CLI_VERSION}. The operator publishes this draft after checking it." > "${RUNNER_TEMP}/notes.md"
+  changelog="${RUNNER_TEMP}/CHANGELOG.md"
+  gh api -H "Accept: application/vnd.github.raw+json" "repos/${GITHUB_REPOSITORY}/contents/youtrack-agent-cli/CHANGELOG.md?ref=${COMMIT}" > "${changelog}"
+  if [ "$(grep -Fxc "## v${CLI_VERSION}" "${changelog}")" != 1 ]; then
+    echo "::error::youtrack-agent-cli/CHANGELOG.md must hold exactly one '## v${CLI_VERSION}' section"
+    exit 1
+  fi
+  awk -v heading="## v${CLI_VERSION}" '$0 == heading { found = 1; next } found && /^## / { exit } found { print }' "${changelog}" > "${RUNNER_TEMP}/notes.md"
+  if ! grep -q '[^[:space:]]' "${RUNNER_TEMP}/notes.md"; then
+    echo "::error::the '## v${CLI_VERSION}' section of youtrack-agent-cli/CHANGELOG.md is empty"
+    exit 1
+  fi
   gh release create "${GITHUB_REF_NAME}" \
     "artifacts/youtrack-agent-cli_${CLI_VERSION}_linux_amd64.tar.gz" \
     "artifacts/youtrack-agent-cli_${CLI_VERSION}_linux_arm64.tar.gz" \
     artifacts/checksums.txt \
+    "artifacts/youtrack-agent-cli_${CLI_VERSION}_darwin_amd64.tar.gz" \
+    "artifacts/youtrack-agent-cli_${CLI_VERSION}_darwin_arm64.tar.gz" \
+    artifacts/checksums-darwin.txt \
     --draft --verify-tag --target "${COMMIT}" \
     --title "youtrack-agent-cli v${CLI_VERSION}" \
     --notes-file "${RUNNER_TEMP}/notes.md"
@@ -123,6 +139,96 @@ CREATE_DRAFT_RUN = <<~'SH'
     exit 1
   fi
 SH
+BUILD_DARWIN_RUN = <<~'SH'
+  set -euo pipefail
+  test -z "$(git status --porcelain)"
+  export CLI_VERSION="${GITHUB_REF_NAME#youtrack-agent-cli/v}"
+  release_commit="$(git rev-parse "${GITHUB_REF}^{commit}")"
+  commit_time="$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ "${release_commit}")"
+  module=github.com/abigotado/agent-clis/youtrack-agent-cli
+  core_version="$(go mod edit -json | jq -r '.Require[] | select(.Path == "github.com/abigotado/agent-clis/core") | .Version')"
+  test -n "${core_version}"
+  echo "sdk $(xcrun --show-sdk-version)"
+  clang --version
+  arch -x86_64 /usr/bin/true || { echo "::error::Rosetta is missing; the amd64 binary cannot run"; exit 1; }
+  rm -rf dist/darwin dist/stage
+  mkdir -p dist/darwin
+  for arch in amd64 arm64; do
+    case "${arch}" in
+      amd64) lipo_arch=x86_64; run=(arch -x86_64) ;;
+      arm64) lipo_arch=arm64; run=(arch -arm64) ;;
+    esac
+    stage="dist/stage/${arch}"
+    binary="${stage}/youtrack-agent-cli"
+    mkdir -p "${stage}"
+    GOOS=darwin GOARCH="${arch}" go build -trimpath \
+      -ldflags "-extldflags=-Wl,-adhoc_codesign -X ${module}/internal/cli.releaseVersion=v${CLI_VERSION} -X ${module}/internal/cli.releaseCommit=${release_commit} -X ${module}/internal/cli.releaseCommitTime=${commit_time}" \
+      -o "${binary}" ./cmd/youtrack-agent-cli
+    signature="$(codesign -dv "${binary}" 2>&1)"
+    grep -Eq 'flags=0x[0-9a-f]+\(adhoc,linker-signed\)' <<<"${signature}"
+    test "$(lipo -archs "${binary}")" = "${lipo_arch}"
+    test "$(vtool -show-build "${binary}" | awk '$1 == "minos" { print $2 }')" = "${MACOSX_DEPLOYMENT_TARGET}"
+    linked="$(otool -L "${binary}")"
+    grep -Fq '/Security.framework/' <<<"${linked}"
+    if grep -aFq '/usr/bin/security' "${binary}"; then
+      echo "::error::the ${arch} binary contains the forbidden security subprocess path"
+      exit 1
+    fi
+    modules="$(go version -m "${binary}")"
+    awk -v want="${core_version}" '$1 == "dep" && $2 == "github.com/abigotado/agent-clis/core" && $3 == want { found = 1 } END { exit !found }' <<<"${modules}"
+    report="$("${run[@]}" "${binary}" version -o json)"
+    test "$(jq -r '.data.version' <<<"${report}")" = "v${CLI_VERSION}"
+    test "$(jq -r '.data.commit' <<<"${report}")" = "${release_commit}"
+    test "$(jq -r '.data.commit_time' <<<"${report}")" = "${commit_time}"
+    test "$(jq -r '.data.arch' <<<"${report}")" = "${arch}"
+    cp LICENSE README.md "${stage}/"
+    archive="dist/darwin/youtrack-agent-cli_${CLI_VERSION}_darwin_${arch}.tar.gz"
+    COPYFILE_DISABLE=1 tar --no-mac-metadata -czf "${archive}" -C "${stage}" LICENSE README.md youtrack-agent-cli
+    test "$(tar -tzf "${archive}" | LC_ALL=C sort | tr '\n' ' ')" = "LICENSE README.md youtrack-agent-cli "
+  done
+  (
+    cd dist/darwin
+    shasum -a 256 "youtrack-agent-cli_${CLI_VERSION}_darwin_amd64.tar.gz" "youtrack-agent-cli_${CLI_VERSION}_darwin_arm64.tar.gz" > checksums-darwin.txt
+    shasum -a 256 -c checksums-darwin.txt
+  )
+SH
+DARWIN_STREAMS_RUN = <<~'SH'
+  set -euo pipefail
+  export CLI_VERSION="${GITHUB_REF_NAME#youtrack-agent-cli/v}"
+  dist="${GITHUB_WORKSPACE}/youtrack-agent-cli/dist"
+  for arch in amd64 arm64; do
+    go run -mod=readonly ./cmd/machodigest -o "${dist}/darwin/youtrack-agent-cli_${CLI_VERSION}_darwin_${arch}.machostream" "${dist}/stage/${arch}/youtrack-agent-cli"
+  done
+SH
+ATTEST_VERSION_RUN = <<~'SH'
+  set -euo pipefail
+  test "${GITHUB_REF_TYPE}" = tag
+  printf '%s' "${GITHUB_REF_NAME}" | grep -Eq '^youtrack-agent-cli/v0\.[0-9]+\.[0-9]+$'
+  echo "CLI_VERSION=${GITHUB_REF_NAME#youtrack-agent-cli/v}" >> "${GITHUB_ENV}"
+SH
+ATTEST_FILES_RUN = <<~'SH'
+  set -euo pipefail
+  archives="$(printf '%s\n' "youtrack-agent-cli_${CLI_VERSION}_darwin_amd64.tar.gz" "youtrack-agent-cli_${CLI_VERSION}_darwin_arm64.tar.gz" | LC_ALL=C sort)"
+  streams="$(printf '%s\n' "youtrack-agent-cli_${CLI_VERSION}_darwin_amd64.machostream" "youtrack-agent-cli_${CLI_VERSION}_darwin_arm64.machostream" | LC_ALL=C sort)"
+  test "$(find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort)" = "$(printf '%s\n%s\n%s\n' "${archives}" checksums-darwin.txt "${streams}" | LC_ALL=C sort)"
+  test "$(awk '{print $2}' checksums-darwin.txt | LC_ALL=C sort)" = "${archives}"
+  sha256sum --check --strict checksums-darwin.txt
+SH
+DARWIN_UPLOAD_PATHS = <<~'PATHS'
+  youtrack-agent-cli/dist/darwin/youtrack-agent-cli_*_darwin_amd64.tar.gz
+  youtrack-agent-cli/dist/darwin/youtrack-agent-cli_*_darwin_arm64.tar.gz
+  youtrack-agent-cli/dist/darwin/checksums-darwin.txt
+PATHS
+DARWIN_STREAM_PATHS = <<~'PATHS'
+  youtrack-agent-cli/dist/darwin/youtrack-agent-cli_*_darwin_amd64.machostream
+  youtrack-agent-cli/dist/darwin/youtrack-agent-cli_*_darwin_arm64.machostream
+PATHS
+ATTEST_SUBJECTS = <<~'PATHS'
+  darwin/youtrack-agent-cli_*_darwin_amd64.tar.gz
+  darwin/youtrack-agent-cli_*_darwin_arm64.tar.gz
+  darwin/youtrack-agent-cli_*_darwin_amd64.machostream
+  darwin/youtrack-agent-cli_*_darwin_arm64.machostream
+PATHS
 GH_ENV = { "GH_REPO" => "${{ github.repository }}", "GH_TOKEN" => "${{ github.token }}" }.freeze
 EXPECTED_RELEASE_WORKFLOW = {
   "name" => "release-youtrack-agent-cli",
@@ -154,15 +260,71 @@ EXPECTED_RELEASE_WORKFLOW = {
         },
       ],
     },
+    "build-darwin" => {
+      "name" => "Build unsigned darwin archives", "needs" => "verify", "runs-on" => "macos-15",
+      "timeout-minutes" => 45, "permissions" => { "contents" => "read" },
+      "steps" => [
+        CHECKOUT_STEP, SETUP_GO_STEP,
+        { "name" => "Reverify release tag is on main", "run" => VERIFY_TAG_RUN },
+        {
+          "name" => "Build and check the darwin archives", "working-directory" => "youtrack-agent-cli",
+          "env" => { "CGO_ENABLED" => "1", "GOTOOLCHAIN" => "local", "MACOSX_DEPLOYMENT_TARGET" => "13.0" },
+          "run" => BUILD_DARWIN_RUN,
+        },
+        {
+          "name" => "Upload the darwin archives",
+          "uses" => "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+          "with" => { "name" => "darwin-archives", "path" => DARWIN_UPLOAD_PATHS, "if-no-files-found" => "error" },
+        },
+        {
+          "name" => "Write the Mach-O streams", "working-directory" => "tools/sign-release",
+          "env" => { "GOTOOLCHAIN" => "local" }, "run" => DARWIN_STREAMS_RUN,
+        },
+        {
+          "name" => "Upload the Mach-O streams",
+          "uses" => "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+          "with" => { "name" => "darwin-machostreams", "path" => DARWIN_STREAM_PATHS, "if-no-files-found" => "error" },
+        },
+      ],
+    },
+    "attest" => {
+      "name" => "Attest the darwin archives and Mach-O streams", "needs" => "build-darwin", "runs-on" => "ubuntu-latest",
+      "timeout-minutes" => 15,
+      "permissions" => { "contents" => "read", "id-token" => "write", "attestations" => "write" },
+      "steps" => [
+        { "name" => "Check the tag and derive the version", "run" => ATTEST_VERSION_RUN },
+        {
+          "name" => "Download the darwin archives",
+          "uses" => "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "with" => { "name" => "darwin-archives", "path" => "darwin" },
+        },
+        {
+          "name" => "Download the Mach-O streams",
+          "uses" => "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "with" => { "name" => "darwin-machostreams", "path" => "darwin" },
+        },
+        { "name" => "Verify the exact files and checksums", "working-directory" => "darwin", "run" => ATTEST_FILES_RUN },
+        {
+          "name" => "Attest the archives and streams",
+          "uses" => "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8",
+          "with" => { "subject-path" => ATTEST_SUBJECTS },
+        },
+      ],
+    },
     "draft" => {
-      "name" => "Create the draft release", "needs" => %w[verify build],
-      "permissions" => { "contents" => "write" }, "runs-on" => "ubuntu-latest",
+      "name" => "Create the draft release", "needs" => %w[verify build build-darwin attest],
+      "permissions" => { "contents" => "write" }, "runs-on" => "ubuntu-latest", "timeout-minutes" => 15,
       "steps" => [
         { "name" => "Reverify the tag against main", "env" => GH_ENV, "run" => REVERIFY_DRAFT_RUN },
         {
-          "name" => "Download the archives",
+          "name" => "Download the portable archives",
           "uses" => "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
           "with" => { "name" => "portable-archives", "path" => "artifacts" },
+        },
+        {
+          "name" => "Download the darwin archives",
+          "uses" => "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "with" => { "name" => "darwin-archives", "path" => "artifacts" },
         },
         { "name" => "Verify the exact files and checksums", "working-directory" => "artifacts", "run" => VERIFY_FILES_RUN },
         { "name" => "Create the draft", "env" => GH_ENV, "run" => CREATE_DRAFT_RUN },
