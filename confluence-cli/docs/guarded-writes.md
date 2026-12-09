@@ -73,8 +73,8 @@ The credential-identity migration that added optional expiry changes existing
 identity hashes. A pre-migration Keychain binding, space allowlist, or dry-run
 intent is not reusable. Recover by logging in again with the exact profile,
 replacing the complete space allowlist, and producing and reviewing a new
-dry-run before any confirmed write. `auth migrate-keychain` changes only
-Keychain access policy and does not refresh these identity hashes.
+dry-run before any confirmed write. `auth migrate-keychain` is retired and does
+not refresh these identity hashes.
 
 Dry-run cannot claim that a remote target exists, that the expected version is
 current, or that the account can write. It reads profile metadata only; it never

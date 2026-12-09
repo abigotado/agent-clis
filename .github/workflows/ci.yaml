@@ -866,16 +866,34 @@ jobs:
         run: |
           set -euo pipefail
           CGO_ENABLED=1 go build -o "${RUNNER_TEMP}/confluence-cli-native" ./cmd/confluence-cli
-          CGO_ENABLED=1 go list -f '{{join .CgoFiles "\n"}}' ./internal/auth \
-            | grep -Fxq 'keychain_darwin.go'
+          # native_darwin.go has no import "C", so it is a GoFile; the cgo file
+          # that talks to Security.framework lives in core. Each list is captured
+          # first: inside an `if` pipeline a failed go list would pass unnoticed.
+          go_files="$(CGO_ENABLED=1 go list -f '{{join .GoFiles "\n"}}' ./internal/auth)"
+          grep -Fxq 'native_darwin.go' <<<"${go_files}"
+          if grep -Fxq 'keychain_unsupported.go' <<<"${go_files}"; then
+            echo "::error::cgo Darwin build selected the unsupported credential store"
+            exit 1
+          fi
+          cgo_files="$(CGO_ENABLED=1 go list -f '{{join .CgoFiles "\n"}}' ./internal/auth)"
+          if [ -n "${cgo_files}" ]; then
+            echo "::error::internal/auth must hold no cgo files; native code belongs in core"
+            exit 1
+          fi
+          core_cgo_files="$(CGO_ENABLED=1 go list -f '{{join .CgoFiles "\n"}}' github.com/abigotado/agent-clis/core/secretstore)"
+          grep -Fxq 'keychain_darwin.go' <<<"${core_cgo_files}"
           otool -L "${RUNNER_TEMP}/confluence-cli-native" | grep -Fq '/Security.framework/'
           if grep -aFq '/usr/bin/security' "${RUNNER_TEMP}/confluence-cli-native"; then
             echo "::error::native Darwin binary contains the forbidden security subprocess path"
             exit 1
           fi
           CGO_ENABLED=0 go build -o "${RUNNER_TEMP}/confluence-cli-unsupported" ./cmd/confluence-cli
-          CGO_ENABLED=0 go list -f '{{join .GoFiles "\n"}}' ./internal/auth \
-            | grep -Fxq 'keychain_unsupported.go'
+          nocgo_files="$(CGO_ENABLED=0 go list -f '{{join .GoFiles "\n"}}' ./internal/auth)"
+          grep -Fxq 'keychain_unsupported.go' <<<"${nocgo_files}"
+          if grep -Fxq 'native_darwin.go' <<<"${nocgo_files}"; then
+            echo "::error::no-cgo Darwin build selected the native credential store"
+            exit 1
+          fi
 
       - name: Darwin CGO-disabled tests
         if: runner.os == 'macOS'
