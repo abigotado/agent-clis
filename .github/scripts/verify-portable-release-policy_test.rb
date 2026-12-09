@@ -12,6 +12,7 @@ class VerifyPortableReadOnlyReleasePolicyTest < Minitest::Test
   CONFIG_PATH = "youtrack-agent-cli/.goreleaser.yaml"
   CONFIG = YAML.safe_load(File.read(File.join(ROOT, CONFIG_PATH)), permitted_classes: [], aliases: false)
   RELEASE = File.read(File.join(ROOT, ".github/workflows/release.yaml"))
+  TAP = File.read(File.join(ROOT, ".github/workflows/tap.yaml"))
   MINIMAL_CI = <<~YAML
     name: ci
     on: pull_request
@@ -33,7 +34,7 @@ class VerifyPortableReadOnlyReleasePolicyTest < Minitest::Test
             run: "true"
   YAML
 
-  def verify(config = CONFIG, files = {}, release: RELEASE, ci: MINIMAL_CI)
+  def verify(config = CONFIG, files = {}, release: RELEASE, ci: MINIMAL_CI, tap: TAP)
     Dir.mktmpdir("portable-release-policy") do |root|
       config_path = File.join(root, CONFIG_PATH)
       FileUtils.mkdir_p(File.dirname(config_path))
@@ -49,6 +50,7 @@ class VerifyPortableReadOnlyReleasePolicyTest < Minitest::Test
       end
       FileUtils.mkdir_p(File.join(root, ".github/workflows"))
       File.write(File.join(root, ".github/workflows/release.yaml"), release) if release
+      File.write(File.join(root, ".github/workflows/tap.yaml"), tap) if tap
       _stdout, stderr, status = Open3.capture3("ruby", VERIFIER, config_path, root)
       [status.success?, stderr]
     end
@@ -80,7 +82,7 @@ class VerifyPortableReadOnlyReleasePolicyTest < Minitest::Test
   end
 
   def test_rejects_an_empty_workflows_directory
-    success, stderr = verify(CONFIG, {}, release: nil, ci: nil)
+    success, stderr = verify(CONFIG, {}, release: nil, ci: nil, tap: nil)
     refute success
     assert_includes stderr, "no workflows found"
   end
@@ -262,6 +264,7 @@ class VerifyPortableReadOnlyReleasePolicyTest < Minitest::Test
         FileUtils.mkdir_p(File.join(root, ".github/workflows"))
         File.write(File.join(root, ".github/workflows/ci.yaml"), MINIMAL_CI)
         File.write(File.join(root, ".github/workflows/release.yaml"), RELEASE)
+        File.write(File.join(root, ".github/workflows/tap.yaml"), TAP)
         config_path = File.join(root, CONFIG_PATH)
         FileUtils.mkdir_p(File.dirname(config_path))
         File.write(config_path, YAML.dump(CONFIG))
@@ -304,6 +307,7 @@ class VerifyPortableReadOnlyReleasePolicyTest < Minitest::Test
         FileUtils.mkdir_p(File.join(root, ".github/workflows"))
         File.write(File.join(root, ".github/workflows/ci.yaml"), MINIMAL_CI)
         File.write(File.join(root, ".github/workflows/release.yaml"), RELEASE)
+        File.write(File.join(root, ".github/workflows/tap.yaml"), TAP)
         config_path = File.join(root, CONFIG_PATH)
         FileUtils.mkdir_p(File.dirname(config_path))
         File.write(config_path, YAML.dump(CONFIG))
@@ -426,11 +430,41 @@ class VerifyPortableReadOnlyReleasePolicyTest < Minitest::Test
     end
   end
 
-  def test_rejects_a_workflow_at_the_reserved_tap_path
-    %w[tap.yaml tap.yml].each do |name|
-      success, stderr = verify(CONFIG, { ".github/workflows/#{name}" => workflow_using("run: true") })
-      refute success, name
-      assert_includes stderr, ".github/workflows/#{name} is reserved"
+  def test_rejects_a_workflow_at_the_reserved_tap_yml_path
+    success, stderr = verify(CONFIG, { ".github/workflows/tap.yml" => workflow_using("run: true") })
+    refute success
+    assert_includes stderr, ".github/workflows/tap.yml is reserved"
+  end
+
+  def test_rejects_a_missing_tap_workflow
+    success, stderr = verify(CONFIG, {}, tap: nil)
+    refute success
+    assert_includes stderr, "missing publishing workflow .github/workflows/tap.yaml"
+  end
+
+  def test_rejects_a_tap_workflow_that_differs_from_the_pinned_shape
+    success, stderr = verify(CONFIG, {}, tap: TAP.sub("    environment: tap\n", ""))
+    refute success
+    assert_includes stderr, ".github/workflows/tap.yaml must equal the approved publisher"
+  end
+
+  def test_rejects_a_deployment_environment_outside_the_tap_publisher
+    changed = MINIMAL_CI.sub("  ci-ok:\n", "  deploy:\n    environment: tap\n    runs-on: ubuntu-latest\n    steps:\n      - run: \"true\"\n  ci-ok:\n").sub("needs: [changes]", "needs: [changes, deploy]")
+    refute_equal MINIMAL_CI, changed
+    success, stderr = verify(CONFIG, {}, ci: changed)
+    refute success
+    assert_includes stderr, "uses a deployment environment"
+  end
+
+  def test_refuses_formula_text_outside_the_template
+    formula = "class YoutrackAgentCli < Formula\nend\n"
+    template = "youtrack-agent-cli/packaging/homebrew/youtrack-agent-cli.rb.tmpl"
+    success, stderr = verify(CONFIG, { template => formula })
+    assert success, stderr
+    ["youtrack-agent-cli/packaging/homebrew/other.rb.tmpl", ".github/scripts/formula.rb"].each do |path|
+      success, stderr = verify(CONFIG, { path => formula })
+      refute success, path
+      assert_includes stderr, "#{path} contains formula text outside #{template}"
     end
   end
 
