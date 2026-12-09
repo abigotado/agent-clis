@@ -37,6 +37,17 @@ relies on:
 | Windows | Credential Manager, per-user, local-machine persistence | the user's logon session and DPAPI protection of the credential; a secret is split over a manifest and numbered chunks |
 | Linux | Secret Service provider (for example gnome-keyring) on the session bus | the provider's own lock and unlock; the session bus socket being owned by the user; no bus is launched |
 
+On macOS the identity in that list is, for `youtrack-agent-cli` since v0.13.0,
+the Developer ID Application signature of the prebuilt binary (team
+`5XCS9FFW5Z`, code identifier `dev.abigotado.youtrack-agent-cli`, hardened
+runtime) with a designated requirement pinned to the signing certificate's leaf
+hash, so the same identity holds across signed upgrades. A source build
+(`go build`, `go install`) is ad hoc signed and has a new identity after each
+rebuild. The signed archives are not notarized. A pre-v0.13.0 item needs a
+one-time transition per profile, and
+[Verifying a download](youtrack-agent-cli/docs/homebrew.md#verifying-a-download)
+says what the release attestations do and do not cover.
+
 Limits to state plainly:
 
 - Another program running as the same user can pre-create an item or a target

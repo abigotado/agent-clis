@@ -14,6 +14,21 @@ storage, and package topology](gate1a-trust-root.md). The companion [threat
 model](macos-identity-readonly-threat-model.md) is part of this proposed
 decision.
 
+> **Superseded in part (2026-12).** The standard CLI is now distributed as a
+> signed prebuilt binary through a Homebrew Formula, with the code identifier
+> `dev.abigotado.youtrack-agent-cli` (Developer ID Application, team
+> `5XCS9FFW5Z`), recorded in [Homebrew](homebrew.md). Wherever this document
+> reserves or assumes a signing identifier for the CLI executable itself, that
+> identifier replaces it. The identifiers of every agent CLI follow one scheme,
+> `dev.abigotado.<cli>` (the reverse of the operator's domain `abigotado.dev`),
+> fixed before the first signed release because a leaf-pinned designated
+> requirement makes a later change cost a re-login per profile. Nothing else changes: the reserved values for
+> this identity-only Cask channel below, and the approval-helper and registry
+> identifiers in [the trust-root topology](gate1a-trust-root.md), stay as
+> written, and the channel remains proposed and not activated. The statement
+> that a source Formula cannot keep a designated identity still holds for source
+> builds; the shipped Formula is no longer source-built.
+
 ## Context
 
 The portable release deliberately has no local OAuth or Keychain surface. A
