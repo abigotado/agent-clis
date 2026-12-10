@@ -41,7 +41,7 @@ module TapFormula
   # The tokens a template may use. Each must appear at least once.
   TOKENS = %w[
     AMD64_SHA256 AMD64_URL ARM64_SHA256 ARM64_URL CERT_SHA1 COMMIT COMMIT_TIME
-    IDENTIFIER TEAM
+    IDENTIFIER TEAM VERSION
   ].freeze
 
   # Validated identity of one CLI, read from config.json.
@@ -103,9 +103,18 @@ module TapFormula
       match!(fetch_string(entry, "identifier", "config #{cli}"), IDENTIFIER, "config #{cli} identifier"),
       match!(fetch_string(entry, "team", "config #{cli}"), TEAM, "config #{cli} team"),
       match!(cert_sha1, CERT_SHA1, "config #{cli} cert_sha1").downcase,
-      match!(fetch_string(entry, "tag_prefix", "config #{cli}"), TAG_PREFIX, "config #{cli} tag_prefix"),
+      tag_prefix(fetch_string(entry, "tag_prefix", "config #{cli}"), cli),
       archives
     )
+  end
+
+  # The prefix is fixed by the CLI name, as in tools/sign-release/internal/config,
+  # so a config entry cannot admit the release URLs of another CLI.
+  def self.tag_prefix(value, cli)
+    match!(value, TAG_PREFIX, "config #{cli} tag_prefix")
+    raise Error, "config #{cli} tag_prefix is #{value.inspect}, want #{"#{cli}/v".inspect}" unless value == "#{cli}/v"
+
+    value
   end
 
   def self.valid_time?(text)
@@ -144,6 +153,7 @@ module TapFormula
     raise Error, "assets must name exactly #{ARCHES.join(' and ')}" unless assets.is_a?(Hash) && assets.keys.sort == ARCHES
 
     values = {
+      "VERSION" => version,
       "COMMIT" => commit,
       "COMMIT_TIME" => commit_time,
       "IDENTIFIER" => identity.identifier,

@@ -60,9 +60,16 @@ it remains credential-free and does not gain a macOS archive from this Formula.
 The release sequence is deliberately simple: merge the source change, push the
 release tag so CI builds and attests the unsigned darwin binaries, sign and
 publish the archives on the operator's Mac (`tools/sign-release`), then merge
-the tap PR that pins the published archives and their SHA-256. A release
-workflow opens that tap PR only after it re-verifies the signed binaries. A
-Formula update never builds from a mutable branch.
+the tap PR that pins the published archives and their SHA-256. The
+`tap.yaml` workflow opens that tap PR only after it re-verifies the signed
+binaries. A Formula update never builds from a mutable branch.
+
+`TAP_TOKEN`, the credential that can open the tap PR, is protected by the
+required reviewer of the `tap` environment, not by the workflow file: a
+`release` event runs the `tap.yaml` of the tagged commit, so that commit's copy
+of the workflow decides what runs. Before approving a run, the approver must
+confirm that the run's commit is on `main` and that its `tap.yaml` is the
+reviewed one.
 
 ### OAuth error-code transition — historical v0.2.0 design
 
@@ -169,7 +176,15 @@ attestation check needs the `gh` CLI (logged in) and Go.
    The first command proves the signature and the pinned certificate. The
    others show the `Identifier=`, the `runtime` flag, `TeamIdentifier=5XCS9FFW5Z`,
    a `Timestamp=` line and one `designated =>` requirement; they only print
-   text and must agree with the first.
+   text and must agree with the first. Entitlements sit in the signature area,
+   which the Mach-O stream in step 2 excludes, so check them here as well:
+
+   ```bash
+   codesign -d --entitlements - "$(brew --prefix)/opt/youtrack-agent-cli/bin/youtrack-agent-cli"
+   ```
+
+   The binary is signed without entitlements, so this must show none (no
+   entitlement dictionary or an empty one). Any entitlement is a failure.
 2. Bind the binary to the CI build. The release workflow attests a
    signature-independent stream of each unsigned binary (the bytes before the
    code signature, with the fields that signing changes zeroed). Recompute that
@@ -225,8 +240,8 @@ confirmation receipt, or mutation authority. The existing dependency manifest
 and `tools/homebrewcheck` provide a dependency-closure and network-free
 standard-CLI CGO build rehearsal. They do not validate a Homebrew Formula and
 are not proof of native Gate readiness. Formula validation happens in the tap
-PR against the pinned release: `brew audit`, a source install, and `brew test`
-must all pass there.
+PR against the pinned release: `brew audit`, a binary install of the pinned
+archive, and `brew test` must all pass there.
 
 ## Separate future Cask channels
 

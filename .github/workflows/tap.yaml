@@ -59,6 +59,7 @@ jobs:
           release="$(jq -c '.[0]' <<<"${releases}")"
           test "$(jq -r '.id' <<<"${release}")" = "${RELEASE_ID}"
           test "$(jq -r '.draft' <<<"${release}")" = false
+          test "$(jq -r '.immutable' <<<"${release}")" = true
           expected="$(jq -r --arg cli "${cli}" --arg version "${version}" '.clis[$cli].assets | ([.darwin_archives.amd64, .darwin_archives.arm64, .linux_archives.amd64, .linux_archives.arm64] | map(split("{version}") | join($version))) + [.darwin_checksums, .linux_checksums] | .[]' "${config}" | LC_ALL=C sort)"
           test "$(jq -r '.assets[].name' <<<"${release}" | LC_ALL=C sort)" = "${expected}"
           test "$(jq -r '[.assets[] | select(.state != "uploaded")] | length' <<<"${release}")" = 0
@@ -169,13 +170,13 @@ jobs:
           empty_plist='<?xmlversion="1.0"encoding="UTF-8"?><!DOCTYPEplistPUBLIC"-//Apple//DTDPLIST1.0//EN""https://www.apple.com/DTDs/PropertyList-1.0.dtd"><plistversion="1.0"><dict/></plist>'
           for arch in amd64 arm64; do
             binary="${work}/${arch}/youtrack-agent-cli"
-            codesign --verify --strict "-R=${expression}" "${binary}"
-            details="$(codesign -dvv "${binary}" 2>&1)"
+            /usr/bin/codesign --verify --strict "-R=${expression}" "${binary}"
+            details="$(/usr/bin/codesign -dvv "${binary}" 2>&1)"
             test "$(grep -c '^Identifier=' <<<"${details}" || true)" = 1
             grep -Fxq "Identifier=${identifier}" <<<"${details}"
             test "$(grep -c '^TeamIdentifier=' <<<"${details}" || true)" = 1
             grep -Fxq "TeamIdentifier=${team}" <<<"${details}"
-            test "$(grep -c '^Timestamp=.' <<<"${details}" || true)" = 1
+            test "$(grep -c '^Timestamp=[^[:space:]]' <<<"${details}" || true)" = 1
             test "$(grep -c '^Timestamp=' <<<"${details}" || true)" = 1
             test "$(grep -c '^CodeDirectory ' <<<"${details}" || true)" = 1
             flags="$(sed -nE 's/^CodeDirectory .*flags=(0x[0-9a-fA-F]+)\(([^)]*)\).*$/\1 \2/p' <<<"${details}")"
@@ -184,11 +185,11 @@ jobs:
             flag_names="${flags#* }"
             test $(( flag_value & 0x10000 )) -ne 0
             printf '%s' "${flag_names}" | tr ',' '\n' | grep -Fxq runtime
-            requirements="$(codesign -d -r- "${binary}" 2>/dev/null)"
+            requirements="$(/usr/bin/codesign -d -r- "${binary}" 2>/dev/null)"
             test "$(grep -c '' <<<"${requirements}")" = 1
             normalized="$(awk '{ if (match($0, /H"[0-9A-Fa-f]+"$/)) { $0 = substr($0, 1, RSTART + 1) tolower(substr($0, RSTART + 2, RLENGTH - 3)) "\"" } print }' <<<"${requirements}")"
             test "${normalized}" = "designated => ${expression}"
-            entitlements="$(codesign -d --entitlements - "${binary}" 2>/dev/null | tr -d '[:space:]')"
+            entitlements="$(/usr/bin/codesign -d --entitlements - "${binary}" 2>/dev/null | tr -d '[:space:]')"
             case "${entitlements}" in
               "" | "[Dict]" | "${empty_plist}") ;;
               *) echo "::error::the ${arch} binary carries entitlements or an unrecognized entitlement output"; exit 1 ;;
@@ -271,7 +272,6 @@ jobs:
     permissions:
       contents: read
     env:
-      GH_TOKEN: ${{ secrets.TAP_TOKEN }}
       FORMULA: ${{ needs.verify.outputs.formula }}
       VERSION: ${{ needs.verify.outputs.version }}
     steps:
@@ -282,6 +282,8 @@ jobs:
           path: formula
 
       - name: Open the pull request in the tap
+        env:
+          GH_TOKEN: ${{ secrets.TAP_TOKEN }}
         run: |
           set -euo pipefail
           tap=abigotado/homebrew-tap
@@ -302,7 +304,7 @@ jobs:
           test "$(gh pr list --repo "${tap}" --state open --head "${branch}" --json number --jq length)" = 0
           base="$(gh api "repos/${tap}/git/ref/heads/main" --jq .object.sha)"
           printf '%s' "${base}" | grep -Eq '^[0-9a-f]{40}$'
-          blob="$(gh api "repos/${tap}/contents/Formula/${FORMULA}.rb?ref=main" --jq .sha)"
+          blob="$(gh api "repos/${tap}/contents/Formula/${FORMULA}.rb?ref=${base}" --jq .sha)"
           printf '%s' "${blob}" | grep -Eq '^[0-9a-f]{40}$'
           gh api -X POST "repos/${tap}/git/refs" -f "ref=refs/heads/${branch}" -f "sha=${base}" > /dev/null
           gh api -X PUT "repos/${tap}/contents/Formula/${FORMULA}.rb" \

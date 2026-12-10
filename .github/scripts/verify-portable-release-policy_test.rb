@@ -496,6 +496,21 @@ class VerifyPortableReadOnlyReleasePolicyTest < Minitest::Test
                        "          set -euo pipefail\n          export T=${{ secrets.TAP_TOKEN }}\n          config=tools/sign-release/config.json\n          cli=youtrack-agent-cli\n          repository=")
   end
 
+  def test_rejects_the_tap_secret_in_the_pr_job_env_instead_of_one_step
+    refuses_tap_change("secret in the pr job env", "      FORMULA: ${{ needs.verify.outputs.formula }}\n",
+                       "      GH_TOKEN: ${{ secrets.TAP_TOKEN }}\n      FORMULA: ${{ needs.verify.outputs.formula }}\n")
+    refuses_tap_change("secret in the download step", "          name: tap-formula\n          path: formula\n",
+                       "          name: tap-formula\n          path: formula\n          token: ${{ secrets.TAP_TOKEN }}\n")
+  end
+
+  def test_rejects_a_weakened_release_or_signature_check_in_the_tap_workflow
+    refuses_tap_change("release not required to be immutable", "          test \"$(jq -r '.immutable' <<<\"${release}\")\" = true\n", "")
+    refuses_tap_change("bare codesign", "/usr/bin/codesign -dvv", "codesign -dvv")
+    refuses_tap_change("bare codesign verify", "/usr/bin/codesign --verify", "codesign --verify")
+    refuses_tap_change("blank timestamp accepted", "'^Timestamp=[^[:space:]]'", "'^Timestamp=.'")
+    refuses_tap_change("formula blob read from a moving ref", "?ref=${base}", "?ref=main")
+  end
+
   def test_rejects_id_token_or_attestation_permissions_anywhere_in_the_tap_workflow
     top = "permissions:\n  contents: read\n\nconcurrency:"
     verify_job = "    timeout-minutes: 30\n    permissions:\n      contents: read\n"

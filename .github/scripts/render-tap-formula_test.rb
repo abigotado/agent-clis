@@ -32,6 +32,176 @@ class RenderTapFormulaTest < Minitest::Test
   AMD_URL = "#{BASE}#{AMD_ASSET}"
   ALL_TOKENS = TapFormula::TOKENS
 
+  # The formula rendered for the inputs above, written out in full except for the
+  # class header line. The release-policy guard allows formula text only in the
+  # template, so test_the_rendered_formula_equals_the_fixed_expectation compares
+  # that one line with the template instead. Changing this text changes the
+  # formula every release installs: say why in the change.
+  EXPECTED_FORMULA = <<~'FORMULA'
+    # frozen_string_literal: true
+
+    # Homebrew Formula for the standard macOS YouTrack CLI: the Developer ID signed
+    # binary of a GitHub release. Rendered by .github/scripts/render-tap-formula.rb.
+      desc "Agent-first JetBrains YouTrack CLI with native macOS Keychain storage"
+      homepage "https://github.com/abigotado/agent-clis/tree/main/youtrack-agent-cli"
+      version "0.13.0"
+      license "MIT"
+
+      depends_on macos: :ventura
+
+      on_macos do
+        on_arm do
+          url "https://github.com/abigotado/agent-clis/releases/download/youtrack-agent-cli/v0.13.0/youtrack-agent-cli_0.13.0_darwin_arm64.tar.gz"
+          sha256 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1"
+        end
+
+        on_intel do
+          url "https://github.com/abigotado/agent-clis/releases/download/youtrack-agent-cli/v0.13.0/youtrack-agent-cli_0.13.0_darwin_amd64.tar.gz"
+          sha256 "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2"
+        end
+
+        livecheck do
+          url "https://github.com/abigotado/agent-clis.git"
+          regex(%r{^youtrack-agent-cli/v?(\d+(?:\.\d+)+)$}i)
+        end
+      end
+
+      def install
+        bin.install "youtrack-agent-cli"
+      end
+
+      test do
+        ENV["HOME"] = testpath
+
+        version_command = "#{bin}/youtrack-agent-cli version -o json --fields version,commit,commit_time"
+        version_response = JSON.parse(shell_output(version_command))
+        assert version_response["ok"]
+        assert_equal "v#{version}", version_response.dig("data", "version")
+        assert_equal "0123456789abcdef0123456789abcdef01234567", version_response.dig("data", "commit")
+        assert_equal "2026-12-09T10:11:12Z", version_response.dig("data", "commit_time")
+
+        contract_response = JSON.parse(shell_output("#{bin}/youtrack-agent-cli contract -o json"))
+        assert contract_response["ok"]
+        assert_equal 1, contract_response.dig("data", "envelope_version")
+
+        help = shell_output("#{bin}/youtrack-agent-cli --help")
+        assert_match "auth", help
+        assert_match "mutation", help
+        assert_match "operator-write", help
+
+        capabilities = JSON.parse(shell_output("#{bin}/youtrack-agent-cli capabilities -o json"))
+        assert capabilities["ok"]
+        assert_equal true, capabilities.dig("data", "operator_write_supported")
+        assert_equal false, capabilities.dig("data", "native_user_presence_supported")
+        assert_equal false, capabilities.dig("data", "locally_ready")
+        assert_equal "operator_confirmed", capabilities.dig("data", "confirmation_mode")
+        assert_equal 5, capabilities.dig("data", "plan_version")
+        assert_equal 5, capabilities.dig("data", "plan_versions", "issue.create")
+        assert_equal 4, capabilities.dig("data", "plan_versions", "issue.update")
+        assert_equal 4, capabilities.dig("data", "plan_versions", "issue.edit")
+        assert_equal 4, capabilities.dig("data", "plan_versions", "issue.link")
+        assert_equal 4, capabilities.dig("data", "plan_versions", "attachment.add")
+        assert_equal 5, capabilities.dig("data", "plan_versions", "comment.add")
+        assert_equal 3, capabilities.dig("data", "plan_versions", "comment.delete")
+        assert_equal "until_consumed_or_stale", capabilities.dig("data", "plan_lifetime")
+        assert_equal "local_configuration_only", capabilities.dig("data", "readiness_scope")
+
+        operator_help = shell_output("#{bin}/youtrack-agent-cli operator-write apply --help")
+        assert_match "--confirm-intent", operator_help
+        assert_match "--plan-id", operator_help
+
+        operator_response = JSON.parse(shell_output("#{bin}/youtrack-agent-cli operator-write apply -o json", 2))
+        refute operator_response["ok"]
+        assert_equal "PROFILE_REQUIRED", operator_response.dig("error", "code")
+
+        snapshot_help = shell_output("#{bin}/youtrack-agent-cli operator-write snapshot --help")
+        assert_match "issue.create", snapshot_help
+        assert_match "issue.edit", snapshot_help
+        assert_match "comment.delete", snapshot_help
+        assert_match "--comment-id", snapshot_help
+        assert_match "--project", snapshot_help
+        assert_match "attachment.add", snapshot_help
+        assert_match "--file", snapshot_help
+
+        create_command = %W[
+          #{bin}/youtrack-agent-cli operator-write snapshot --kind issue.create
+          --project TAC --out #{testpath}/snapshot.json -o json
+        ].join(" ")
+        create_response = JSON.parse(shell_output(create_command, 2))
+        refute create_response["ok"]
+        assert_equal "PROFILE_REQUIRED", create_response.dig("error", "code")
+        refute_path_exists testpath/"snapshot.json"
+
+        native_command = %W[
+          #{bin}/youtrack-agent-cli mutation apply --profile test
+          --plan-id YTAP-AAAAAAAAAAAAAAAAAAAAAAAAAA --yes -o json
+        ].join(" ")
+        native_response = JSON.parse(shell_output(native_command, 2))
+        refute native_response["ok"]
+        assert_equal "USAGE", native_response.dig("error", "code")
+        assert_match "--yes is not accepted", native_response.dig("error", "message")
+
+        comments_help = shell_output("#{bin}/youtrack-agent-cli inspect comments --help")
+        assert_match "--id", comments_help
+        assert_match "--limit", comments_help
+        assert_match "--offset", comments_help
+
+        comments_response = JSON.parse(shell_output("#{bin}/youtrack-agent-cli inspect comments --id APP-1 -o json", 2))
+        refute comments_response["ok"]
+        assert_equal "PROFILE_REQUIRED", comments_response.dig("error", "code")
+
+        issues_help = shell_output("#{bin}/youtrack-agent-cli inspect issues --help")
+        assert_match "--query", issues_help
+        assert_match "--limit", issues_help
+        assert_match "--offset", issues_help
+
+        issues_response = JSON.parse(shell_output("#{bin}/youtrack-agent-cli inspect issues --query APP -o json", 2))
+        refute issues_response["ok"]
+        assert_equal "PROFILE_REQUIRED", issues_response.dig("error", "code")
+
+        defaults_help = shell_output("#{bin}/youtrack-agent-cli profile defaults set --help")
+        assert_match "--read", defaults_help
+        assert_match "--write", defaults_help
+
+        defaults_response = JSON.parse(shell_output("#{bin}/youtrack-agent-cli profile defaults show -o json"))
+        assert defaults_response["ok"]
+        assert_equal "unset", defaults_response.dig("data", "read", "state")
+        assert_equal "unset", defaults_response.dig("data", "write", "state")
+
+        clear_command = "#{bin}/youtrack-agent-cli profile defaults clear --read --write --dry-run -o json"
+        clear_response = JSON.parse(shell_output(clear_command))
+        assert clear_response["ok"]
+        assert_equal "unset", clear_response.dig("data", "read", "state")
+        assert_equal "unset", clear_response.dig("data", "write", "state")
+
+        linkage = shell_output("/usr/bin/otool -L #{bin}/youtrack-agent-cli")
+        assert_match "/System/Library/Frameworks/Security.framework/", linkage
+
+        binary = File.binread(bin/"youtrack-agent-cli")
+        refute_match "/usr/bin/security", binary
+
+        signed = "#{bin}/youtrack-agent-cli"
+        details = shell_output("/usr/bin/codesign -dvv #{signed} 2>&1").lines.map(&:chomp)
+        assert_includes details, "Identifier=dev.abigotado.youtrack-agent-cli"
+        assert_includes details, "TeamIdentifier=5XCS9FFW5Z"
+        assert_match(/^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*\bruntime\b[^)]*\)/, details.join("\n"))
+        assert_match(/^Timestamp=\S/, details.join("\n"))
+
+        requirement = [
+          'identifier "dev.abigotado.youtrack-agent-cli"',
+          "and anchor apple generic",
+          'and certificate leaf = H"7b35c31607418a25a53010e73cb997c119f0a853"',
+        ].join(" ")
+        designated = shell_output("/usr/bin/codesign -d -r- #{signed} 2>&1").lines.map(&:chomp)
+        designated.reject! { |line| line.empty? || line.start_with?("Executable=") }
+        assert_equal 1, designated.length
+        assert_equal "designated => #{requirement}", designated.first.sub(/[0-9A-Fa-f]{40}"\z/, &:downcase)
+
+        system "/usr/bin/codesign", "--verify", "--strict", "-R=#{requirement}", signed
+      end
+    end
+  FORMULA
+
   def identity(config = CONFIG)
     TapFormula.identity(JSON.generate(config), CLI)
   end
@@ -75,6 +245,18 @@ class RenderTapFormulaTest < Minitest::Test
   end
 
   # --- output for realistic inputs ---
+
+  def test_the_rendered_formula_equals_the_fixed_expectation
+    lines = render.lines
+    headers = lines.each_index.select { |index| lines[index].start_with?("class ") }
+    assert_equal 1, headers.length, "expected exactly one class header line"
+    header = headers.first
+    assert_equal TEMPLATE.lines.fetch(header), lines.fetch(header)
+    expected = EXPECTED_FORMULA.lines
+    actual = lines[0...header] + lines[(header + 1)..-1]
+    first = [expected.length, actual.length].max.times.find { |index| expected[index] != actual[index] }
+    assert_nil first, first && "first differing line #{first + 1}: expected #{expected[first].inspect}, got #{actual[first].inspect}"
+  end
 
   def test_every_token_is_substituted
     output = render
@@ -158,6 +340,7 @@ class RenderTapFormulaTest < Minitest::Test
     assert_equal AMD_SHA, values.fetch("amd64_sha256")
     assert_equal COMMIT, values.fetch("commit")
     assert_equal COMMIT_TIME, values.fetch("commit_time")
+    assert_equal VERSION, values.fetch("version")
     assert_equal ENTRY.fetch("identifier"), values.fetch("identifier")
     assert_equal ENTRY.fetch("team"), values.fetch("team")
     assert_equal ENTRY.fetch("cert_sha1").downcase, values.fetch("cert_sha1")
@@ -268,6 +451,14 @@ class RenderTapFormulaTest < Minitest::Test
         config = config_with { |entry| entry[key] = value }
         assert_raises(TapFormula::Error, "#{key}=#{value.inspect}") { identity(config) }
       end
+    end
+  end
+
+  def test_refuses_a_tag_prefix_that_is_valid_in_shape_but_names_another_cli
+    ["confluence-cli/v", "core/v", "youtrack-agent-cli-x/v"].each do |prefix|
+      config = config_with { |entry| entry["tag_prefix"] = prefix }
+      error = assert_raises(TapFormula::Error, prefix) { identity(config) }
+      assert_includes error.message, "want \"youtrack-agent-cli/v\"", prefix
     end
   end
 
