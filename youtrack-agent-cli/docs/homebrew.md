@@ -2,11 +2,11 @@
 
 ## Standard macOS Formula
 
-The standard macOS distribution channel is a published source-built Formula
-in the maintained tap.
-A merged source change reaches Homebrew only after its own release tag and a
-merged tap update; check `version` before
-relying on newly documented behavior:
+The standard macOS distribution channel is a published Formula in the
+maintained tap that installs a signed prebuilt binary (decision of 2026-12,
+first signed release v0.13.0). A merged source change reaches Homebrew only
+after its own release tag, a signed release and a merged tap update; check
+`version` before relying on newly documented behavior:
 
 An untagged source checkout reports `devel`. A `devel` build can be used for
 development, but it is not a tagged Formula release. The released v0.3.0
@@ -18,21 +18,58 @@ brew install abigotado/tap/youtrack-agent-cli
 youtrack-agent-cli version -o json
 ```
 
-Like the Jira, Slack, and Confluence CLI Formulae, the Formula
-pin a checksummed immutable source release and have Homebrew build it locally
-with Go and `CGO_ENABLED=1`. The resulting binary links the native macOS
-Security.framework Keychain backend. This Formula is not a downloaded
-binary Cask: it needs neither Apple Developer membership nor Developer ID
-signing, notarization, or an installer that removes Gatekeeper quarantine.
+The Formula downloads the darwin archive for the machine's architecture from
+the GitHub release and pins its SHA-256. It installs the single executable
+and builds nothing, so it has no Go dependency. The executable is signed with
+a Developer ID Application certificate (team `5XCS9FFW5Z`, hardened runtime,
+code identifier `dev.abigotado.youtrack-agent-cli`) and carries a designated
+requirement pinned to that certificate's leaf hash, which is how the Keychain
+recognizes the same program across upgrades. The minimum macOS version is 13.
+The archives are not notarized: that matters only for a file downloaded with a
+browser, which gets a Gatekeeper quarantine mark; `brew` and `curl` do not set
+one. Notarization is out of scope. See [Verifying a
+download](#verifying-a-download) to check what you installed.
+
+### Decision record: signed prebuilt binary formula (2026-12)
+
+Status: accepted, effective with v0.13.0.
+
+The Formula switches from building from source to installing a signed
+prebuilt binary. Reason: Homebrew's source build produced an ad hoc signature
+whose identity changed with every build, so each upgrade or reinstall lost
+Keychain access and needed a re-login or a migrate. A binary signed with one
+Developer ID certificate and a leaf-pinned designated requirement keeps one
+identity across upgrades, so only the first move to a signed build needs a
+one-time transition per profile (see below).
+
+Superseded decision (2026-09 and earlier, source-built, no Developer ID): the
+Formula pinned a checksummed immutable source release and had Homebrew build
+it locally with Go and `CGO_ENABLED=1`, linking the native macOS
+Security.framework Keychain backend. It was not a downloaded binary, so it
+needed neither Apple Developer membership nor Developer ID signing,
+notarization, or an installer that removes Gatekeeper quarantine. This
+decision is superseded by the one above; it still describes `go install`,
+`go build` and any source build, which stay a developer mode with an ad hoc
+identity.
 
 The Formula carries the standard CLI, including explicit-profile OAuth,
 Keychain credential storage, REST reads, local journal operations, and the
 Agent Skill installer. The Linux portable Remote-MCP-only release is unchanged:
 it remains credential-free and does not gain a macOS archive from this Formula.
 
-The release sequence is deliberately simple: merge the source change, create
-the immutable source tag, then open the tap PR that pins that exact archive and
-its SHA-256. A Formula update never builds from a mutable branch.
+The release sequence is deliberately simple: merge the source change, push the
+release tag so CI builds and attests the unsigned darwin binaries, sign and
+publish the archives on the operator's Mac (`tools/sign-release`), then merge
+the tap PR that pins the published archives and their SHA-256. The
+`tap.yaml` workflow opens that tap PR only after it re-verifies the signed
+binaries. A Formula update never builds from a mutable branch.
+
+`TAP_TOKEN`, the credential that can open the tap PR, is protected by the
+required reviewer of the `tap` environment, not by the workflow file: a
+`release` event runs the `tap.yaml` of the tagged commit, so that commit's copy
+of the workflow decides what runs. Before approving a run, the approver must
+confirm that the run's commit is on `main` and that its `tap.yaml` is the
+reviewed one.
 
 ### OAuth error-code transition — historical v0.2.0 design
 
@@ -110,12 +147,78 @@ youtrack-agent-cli auth migrate-keychain --profile work --yes --timeout 5m -o js
 
 The command shows one system dialog; choose Allow, never Always Allow. It
 operates on exactly one selected profile and does not expose its secret. It is
-deliberately an operator action, never a post-install hook. Until a signed
-Formula ships, the Formula is built from source with an ad hoc identity, so
-every upgrade or reinstall needs a re-login or a migrate. Later signed upgrades
-need no migration. In a sandbox that blocks Keychain writes, commands
+deliberately an operator action, never a post-install hook. The one-time
+transition happens when a profile first meets a signed build. Later signed
+upgrades need no migration. A source build has an ad hoc identity that changes
+with every rebuild, so each rebuild needs a re-login or a migrate. In a sandbox that blocks Keychain writes, commands
 report `CREDENTIAL_STORE_UNAVAILABLE` or `CREDENTIAL_STORE_READ_ONLY` (exit 8);
 run them outside the sandbox and do not re-authenticate.
+
+## Verifying a download
+
+The Formula pins the SHA-256 of each signed archive, so `brew` already refuses
+a download that differs from what the tap recorded. To check where the binary
+came from, verify it yourself. The signature checks need macOS; the
+attestation check needs the `gh` CLI (logged in) and Go.
+
+1. Check the signature and the pinned certificate. Replace `<sha1>` with the
+   certificate hash in `tools/sign-release/config.json` (the `cert_sha1` of
+   `youtrack-agent-cli`), taken from the commit you trust:
+
+   ```bash
+   codesign --verify --strict \
+     -R='identifier "dev.abigotado.youtrack-agent-cli" and anchor apple generic and certificate leaf = H"<sha1>"' \
+     "$(brew --prefix)/opt/youtrack-agent-cli/bin/youtrack-agent-cli"
+   codesign -dvv "$(brew --prefix)/opt/youtrack-agent-cli/bin/youtrack-agent-cli"
+   codesign -d -r- "$(brew --prefix)/opt/youtrack-agent-cli/bin/youtrack-agent-cli"
+   ```
+
+   The first command proves the signature and the pinned certificate. The
+   others show the `Identifier=`, the `runtime` flag, `TeamIdentifier=5XCS9FFW5Z`,
+   a `Timestamp=` line and one `designated =>` requirement; they only print
+   text and must agree with the first. Entitlements sit in the signature area,
+   which the Mach-O stream in step 2 excludes, so check them here as well:
+
+   ```bash
+   codesign -d --entitlements - "$(brew --prefix)/opt/youtrack-agent-cli/bin/youtrack-agent-cli"
+   ```
+
+   The binary is signed without entitlements, so this must show none (no
+   entitlement dictionary or an empty one). Any entitlement is a failure.
+2. Bind the binary to the CI build. The release workflow attests a
+   signature-independent stream of each unsigned binary (the bytes before the
+   code signature, with the fields that signing changes zeroed). Recompute that
+   stream from the signed binary and verify it against the attestation. Take
+   `<commit>` from the release tag `youtrack-agent-cli/v<version>`:
+
+   ```bash
+   GOWORK=off go run github.com/abigotado/agent-clis/tools/sign-release/cmd/machodigest@<commit> \
+     -o stream "$(brew --prefix)/opt/youtrack-agent-cli/bin/youtrack-agent-cli"
+   gh attestation verify stream \
+     --repo abigotado/agent-clis \
+     --signer-workflow abigotado/agent-clis/.github/workflows/release.yaml \
+     --source-ref refs/tags/youtrack-agent-cli/v<version> \
+     --source-digest <commit> \
+     --deny-self-hosted-runners
+   ```
+
+   `machodigest` refuses a file that is not a thin 64-bit Mach-O with exactly
+   one signature in the expected place. The attestation covers the machine
+   code only, not the signature, so step 1 stays mandatory: the stream proves
+   which code was built, the signature proves who signed it.
+
+What this chain does and does not prove:
+
+- The CI attestation covers the unsigned archives and the stream of each
+  binary. Publishing replaces the unsigned archives with signed ones, so the
+  signed archives' own SHA-256 is attested nowhere. The attested stream, the
+  Developer ID signature and the Formula's pinned SHA-256 together bind the
+  installed binary to CI; none of them attests the archive file itself.
+- The release is published as an immutable release, so its assets cannot be
+  replaced afterwards; a faulty release is superseded by the next patch
+  version, never re-uploaded.
+- The archives are signed but not notarized. Verification above does not
+  replace Gatekeeper's check on a browser download, which is out of scope.
 
 ## Write boundaries
 
@@ -137,8 +240,8 @@ confirmation receipt, or mutation authority. The existing dependency manifest
 and `tools/homebrewcheck` provide a dependency-closure and network-free
 standard-CLI CGO build rehearsal. They do not validate a Homebrew Formula and
 are not proof of native Gate readiness. Formula validation happens in the tap
-PR against the pinned release: `brew audit`, a source install, and `brew test`
-must all pass there.
+PR against the pinned release: `brew audit`, a binary install of the pinned
+archive, and `brew test` must all pass there.
 
 ## Separate future Cask channels
 
