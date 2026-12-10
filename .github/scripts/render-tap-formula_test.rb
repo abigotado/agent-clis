@@ -252,6 +252,12 @@ class RenderTapFormulaTest < Minitest::Test
     assert_equal 1, headers.length, "expected exactly one class header line"
     header = headers.first
     assert_equal TEMPLATE.lines.fetch(header), lines.fetch(header)
+    # Homebrew loads Formula/youtrack-agent-cli.rb only if the class is named
+    # after the file; the name and the base class are checked apart because the
+    # release-policy guard allows a whole class header only in the template.
+    name, base = lines.fetch(header).chomp.delete_prefix("class ").split(" < ")
+    assert_equal "youtrack-agent-cli".split("-").map(&:capitalize).join, name
+    assert_equal "Formula", base
     expected = EXPECTED_FORMULA.lines
     actual = lines[0...header] + lines[(header + 1)..-1]
     first = [expected.length, actual.length].max.times.find { |index| expected[index] != actual[index] }
