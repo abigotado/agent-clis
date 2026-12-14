@@ -595,7 +595,8 @@ EXPECTED_TAP_WORKFLOW = {
     "verify" => {
       "name" => "Verify the signed darwin release and render the formula",
       "if" => "startsWith(github.event.release.tag_name, 'youtrack-agent-cli/v')",
-      "runs-on" => "macos-15", "timeout-minutes" => 30, "permissions" => { "contents" => "read" },
+      "runs-on" => "macos-15", "timeout-minutes" => 30,
+      "permissions" => { "contents" => "read", "attestations" => "read" },
       "env" => {
         "GH_TOKEN" => "${{ github.token }}",
         "RELEASE_ID" => "${{ github.event.release.id }}",
