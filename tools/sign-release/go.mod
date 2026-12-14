@@ -1,3 +1,3 @@
 module github.com/abigotado/agent-clis/tools/sign-release
 
-go 1.27.4
+go 1.27.5
