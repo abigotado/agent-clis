@@ -513,13 +513,20 @@ class VerifyPortableReadOnlyReleasePolicyTest < Minitest::Test
 
   def test_rejects_id_token_or_attestation_permissions_anywhere_in_the_tap_workflow
     top = "permissions:\n  contents: read\n\nconcurrency:"
-    verify_job = "    timeout-minutes: 30\n    permissions:\n      contents: read\n"
+    verify_job = "    timeout-minutes: 30\n    permissions:\n      contents: read\n      attestations: read\n"
     pr_job = "    environment: tap\n    permissions:\n      contents: read\n"
     { top => "top", verify_job => "verify", pr_job => "pr" }.each do |from, where|
       %w[id-token attestations].each do |permission|
+        next if where == "verify" && permission == "attestations"
+
         refuses_tap_change("#{permission} on #{where}", from, from.sub("contents: read\n", "contents: read\n#{'  ' * (from.start_with?('permissions') ? 1 : 3)}#{permission}: write\n"))
       end
     end
+    # verify may only read attestations: gh attestation verify needs it, and writing them stays refused.
+    refuses_tap_change("attestations write on verify", verify_job,
+                       verify_job.sub("attestations: read\n", "attestations: write\n"))
+    refuses_tap_change("attestations read dropped on verify", verify_job,
+                       verify_job.sub("      attestations: read\n", ""))
     refuses_tap_change("attestation action", "      - name: Upload the formula\n",
                        "      - name: Attest\n        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8\n        with:\n          subject-path: formula-out/\n\n      - name: Upload the formula\n")
   end
