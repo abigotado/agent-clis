@@ -13,11 +13,12 @@ distribution channels:
   Remote-MCP-only. It validates non-secret read-only profile metadata and
   installs a shared Codex/Claude Code skill. Every remote read goes through the
   official YouTrack Remote MCP with an explicit six-tool allowlist.
-- The **standard macOS edition** is available as a source-built Homebrew
-  Formula. Homebrew compiles the standard CLI locally with
+- The **standard macOS edition** is available as a Homebrew Formula that
+  installs a signed prebuilt binary (from v0.13.0). The binary is built with
   `CGO_ENABLED=1`, so OAuth credentials remain in the native macOS Keychain,
-  reached through the shared core secret store. This channel needs neither an
-  Apple Developer membership nor a signed/notarized application bundle.
+  reached through the shared core secret store, and it is signed with a
+  Developer ID Application certificate so its Keychain identity survives
+  upgrades. It is not notarized and needs macOS 13 or later.
 
 The portable archive has no local OAuth or token storage, REST client,
 journal, mutation command, native helper, or Homebrew package. That is a
@@ -57,21 +58,27 @@ envelopes, errors, and recovery.
 
 ## macOS Homebrew Formula
 
-The standard macOS distribution channel is a source-built Formula in
-the maintained tap. A merged source change
-reaches Homebrew only after its own release tag and a merged tap update; check
-`version` before relying on newly documented behavior:
+The standard macOS distribution channel is a Formula in the maintained tap
+that installs a signed prebuilt binary. A merged source change
+reaches Homebrew only after its own release tag, a signed release and a merged
+tap update; check `version` before relying on newly documented behavior:
 
 ```bash
 brew install abigotado/tap/youtrack-agent-cli
 youtrack-agent-cli version -o json
 ```
 
-The Formula pins a checksummed source release and builds it
-locally with Go, CGO, and the macOS Security.framework; it does not download
-an unsigned executable, remove Gatekeeper quarantine, or need Apple Developer
-signing or notarization. It includes the standard explicit-profile OAuth and Keychain
-commands:
+The Formula pins the SHA-256 of the signed darwin archive for your architecture
+(`youtrack-agent-cli_<version>_darwin_<arch>.tar.gz`, listed in
+`checksums-darwin.txt` on the release) and installs the executable; it builds
+nothing and removes no Gatekeeper quarantine. The binary is signed by Developer
+ID Application, team `5XCS9FFW5Z`, code identifier
+`dev.abigotado.youtrack-agent-cli`, with the hardened runtime and a designated
+requirement pinned to the signing certificate. The archives are not notarized,
+which matters only for a file downloaded with a browser. See [Verifying a
+download](docs/homebrew.md#verifying-a-download) to check the signature and
+bind the binary to its CI build. It includes the standard explicit-profile
+OAuth and Keychain commands:
 
 ```bash
 youtrack-agent-cli auth login --profile work -o json
@@ -91,9 +98,8 @@ That command shows one system dialog; choose **Allow**, never **Always Allow**.
 Run it only for the named profile, and only when the CLI reports that its
 existing Keychain item needs migration. It does not print the credential.
 Later signed upgrades need no migration. An ad hoc or source build
-(`go install`, `go build`, and the source-built Formula until a signed Formula
-ships) has a new identity after each rebuild, so each rebuild or Formula
-upgrade needs a re-login or a migrate.
+(`go install` and `go build`) has a new identity after each rebuild, so each
+rebuild needs a re-login or a migrate.
 
 Inside a sandbox that blocks Keychain writes, commands report
 `CREDENTIAL_STORE_UNAVAILABLE` or `CREDENTIAL_STORE_READ_ONLY` with exit 8. The

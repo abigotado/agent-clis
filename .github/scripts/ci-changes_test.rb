@@ -8,13 +8,15 @@ require "tmpdir"
 class CiChangesTest < Minitest::Test
   SCRIPT = File.join(__dir__, "ci-changes.sh")
   CLIS = '["confluence-cli","youtrack-agent-cli"]'.freeze
-  OUTPUT_KEYS = %w[youtrack confluence core clis all].freeze
-  ALL = { "youtrack" => "false", "confluence" => "false", "core" => "false", "clis" => CLIS, "all" => "true" }.freeze
-  YOUTRACK_ONLY = { "youtrack" => "true", "confluence" => "false", "core" => "false", "clis" => CLIS, "all" => "false" }.freeze
-  CONFLUENCE_ONLY = { "youtrack" => "false", "confluence" => "true", "core" => "false", "clis" => CLIS, "all" => "false" }.freeze
-  YOUTRACK_AND_CONFLUENCE = { "youtrack" => "true", "confluence" => "true", "core" => "false", "clis" => CLIS, "all" => "false" }.freeze
-  CORE_ONLY = { "youtrack" => "false", "confluence" => "false", "core" => "true", "clis" => CLIS, "all" => "false" }.freeze
-  CORE_AND_YOUTRACK = { "youtrack" => "true", "confluence" => "false", "core" => "true", "clis" => CLIS, "all" => "false" }.freeze
+  OUTPUT_KEYS = %w[youtrack confluence core tools clis all].freeze
+  ALL = { "youtrack" => "false", "confluence" => "false", "core" => "false", "tools" => "false", "clis" => CLIS, "all" => "true" }.freeze
+  YOUTRACK_ONLY = { "youtrack" => "true", "confluence" => "false", "core" => "false", "tools" => "false", "clis" => CLIS, "all" => "false" }.freeze
+  CONFLUENCE_ONLY = { "youtrack" => "false", "confluence" => "true", "core" => "false", "tools" => "false", "clis" => CLIS, "all" => "false" }.freeze
+  YOUTRACK_AND_CONFLUENCE = { "youtrack" => "true", "confluence" => "true", "core" => "false", "tools" => "false", "clis" => CLIS, "all" => "false" }.freeze
+  CORE_ONLY = { "youtrack" => "false", "confluence" => "false", "core" => "true", "tools" => "false", "clis" => CLIS, "all" => "false" }.freeze
+  CORE_AND_YOUTRACK = { "youtrack" => "true", "confluence" => "false", "core" => "true", "tools" => "false", "clis" => CLIS, "all" => "false" }.freeze
+  TOOLS_ONLY = { "youtrack" => "false", "confluence" => "false", "core" => "false", "tools" => "true", "clis" => CLIS, "all" => "false" }.freeze
+  TOOLS_AND_YOUTRACK = { "youtrack" => "true", "confluence" => "false", "core" => "false", "tools" => "true", "clis" => CLIS, "all" => "false" }.freeze
 
   def git(repo, *args)
     stdout, stderr, status = Open3.capture3("git", "-C", repo, *args)
@@ -39,6 +41,7 @@ class CiChangesTest < Minitest::Test
       git(repo, "config", "user.name", "test")
       write(repo, "confluence-cli/go.mod", "module example\n")
       write(repo, "core/go.mod", "module example\n")
+      write(repo, "tools/sign-release/go.mod", "module example\n")
       write(repo, "youtrack-agent-cli/go.mod", "module example\n")
       write(repo, "top.txt")
       git(repo, "add", "-A")
@@ -111,6 +114,33 @@ class CiChangesTest < Minitest::Test
     assert_equal CORE_ONLY, pairs
   end
 
+  def test_only_sign_release_paths_select_only_the_tools_job
+    success, pairs, stderr = select { |repo| write(repo, "tools/sign-release/internal/a.go") }
+    assert success, stderr
+    assert_equal TOOLS_ONLY, pairs
+  end
+
+  def test_sign_release_and_cli_paths_select_both_without_everything
+    success, pairs, stderr = select do |repo|
+      write(repo, "tools/sign-release/main.go")
+      write(repo, "youtrack-agent-cli/internal/a.go")
+    end
+    assert success, stderr
+    assert_equal TOOLS_AND_YOUTRACK, pairs
+  end
+
+  def test_the_tools_module_never_joins_the_cli_list
+    success, pairs, stderr = select { |repo| write(repo, "tools/sign-release/main.go") }
+    assert success, stderr
+    assert_equal CLIS, pairs.fetch("clis")
+  end
+
+  def test_a_rename_into_the_tools_directory_selects_everything
+    success, pairs, stderr = select { |repo| git(repo, "mv", "top.txt", "tools/sign-release/top.txt") }
+    assert success, stderr
+    assert_equal ALL, pairs
+  end
+
   def test_core_and_cli_paths_select_both_without_everything
     success, pairs, stderr = select do |repo|
       write(repo, "core/secretstore/a.go")
@@ -144,6 +174,7 @@ class CiChangesTest < Minitest::Test
       git(repo, "config", "user.name", "test")
       write(repo, "confluence-cli/go.mod", "module example\n")
       write(repo, "core/go.mod", "module example\n")
+      write(repo, "tools/sign-release/go.mod", "module example\n")
       write(repo, "youtrack-agent-cli/go.mod", "module example\n")
       git(repo, "add", "-A")
       git(repo, "commit", "-q", "-m", "base")
@@ -155,7 +186,7 @@ class CiChangesTest < Minitest::Test
   end
 
   def test_shared_paths_select_everything
-    [".agents/rules/x.md", ".github/workflows/x.yaml", ".githooks/pre-push", "tools/x", "README.md", "unknown/x"].each do |path|
+    [".agents/rules/x.md", ".github/workflows/x.yaml", ".githooks/pre-push", "tools/x", "tools/other/main.go", "README.md", "unknown/x"].each do |path|
       success, pairs, stderr = select { |repo| write(repo, path) }
       assert success, stderr
       assert_equal ALL, pairs, path

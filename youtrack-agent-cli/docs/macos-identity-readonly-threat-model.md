@@ -4,6 +4,15 @@
 - Date: 2026-09-21
 - Companion decision: [macOS identity-only Cask channel ADR](macos-identity-readonly-adr.md)
 
+> **Superseded in part (2026-12).** The standard CLI is now distributed as a
+> signed prebuilt binary through a Homebrew Formula, with the code identifier
+> `dev.abigotado.youtrack-agent-cli`, recorded in [Homebrew](homebrew.md). That
+> identifier replaces any CLI signing identifier reserved here. The
+> "source Formula rebuilds or replaces the executable" row below still
+> describes the risk for this identity-only Cask channel and for source builds;
+> the shipped Formula no longer rebuilds the executable. This model otherwise
+> stays as written and the channel remains not activated.
+
 This model applies only to the proposed `macos_identity_readonly` identity
 edition. It neither changes the portable `v0.1.0` release nor supplies any
 authority to the Gate 1A write-capable path.

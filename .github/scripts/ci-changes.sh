@@ -2,11 +2,13 @@
 # Decide which CI jobs a change needs and write the result to GITHUB_OUTPUT.
 # Any doubt selects every job: skipping a needed check is the failure to avoid.
 #
-# Outputs, always all five and written once:
+# Outputs, always all six and written once:
 #   youtrack    the youtrack-agent-cli jobs are needed because of its own paths
 #   confluence  the confluence-cli jobs are needed because of its own paths
 #   core        core/ changed (its job always runs; the flag feeds later jobs)
-#   clis        JSON array of the registered CLI modules (every module but core)
+#   tools       tools/sign-release changed (the tools job)
+#   clis        JSON array of the registered CLI modules (every module but core
+#               and the tools)
 #   all         something shared changed or the diff is uncertain: run everything
 set -euo pipefail
 
@@ -14,26 +16,28 @@ set -euo pipefail
 # nothing would ever select it. The list is sorted, as git ls-files prints it.
 registered_modules="confluence-cli/go.mod
 core/go.mod
+tools/sign-release/go.mod
 youtrack-agent-cli/go.mod"
 
 youtrack=false
 confluence=false
 core=false
+tools=false
 all=false
 
 clis_json() {
   local out="" module dir
   while IFS= read -r module; do
     dir="${module%/go.mod}"
-    [ "${dir}" = core ] && continue
+    case "${dir}" in core | tools/*) continue ;; esac
     out+="${out:+,}\"${dir}\""
   done <<<"${registered_modules}"
   printf '[%s]' "${out}"
 }
 
 emit_and_exit() {
-  printf 'youtrack=%s\nconfluence=%s\ncore=%s\nclis=%s\nall=%s\n' \
-    "${youtrack}" "${confluence}" "${core}" "$(clis_json)" "${all}" >>"${GITHUB_OUTPUT:?GITHUB_OUTPUT is not set}"
+  printf 'youtrack=%s\nconfluence=%s\ncore=%s\ntools=%s\nclis=%s\nall=%s\n' \
+    "${youtrack}" "${confluence}" "${core}" "${tools}" "$(clis_json)" "${all}" >>"${GITHUB_OUTPUT:?GITHUB_OUTPUT is not set}"
   exit 0
 }
 
@@ -42,6 +46,7 @@ run_everything() {
   youtrack=false
   confluence=false
   core=false
+  tools=false
   all=true
   emit_and_exit
 }
@@ -72,6 +77,7 @@ while IFS= read -r path; do
     youtrack-agent-cli/*) youtrack=true ;;
     confluence-cli/*) confluence=true ;;
     core/*) core=true ;;
+    tools/sign-release/*) tools=true ;;
     *) run_everything "shared path ${path}" ;;
   esac
 done <<<"${changed}"

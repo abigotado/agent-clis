@@ -2,7 +2,7 @@ module github.com/abigotado/agent-clis/confluence-cli
 
 go 1.26.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/abigotado/agent-clis/core v0.1.1

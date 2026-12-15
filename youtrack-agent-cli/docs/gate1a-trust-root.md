@@ -76,9 +76,19 @@ The identifiers are immutable protocol and packaging inputs:
 
 | Code object | Signing identifier |
 | --- | --- |
-| outer app and CLI authority | `io.github.abigotado.youtrack-agent` |
+| outer app and CLI authority | `io.github.abigotado.youtrack-agent` (CLI part superseded, 2026-12, see note) |
 | approval helper | `io.github.abigotado.youtrack-agent.approval` |
 | developer-only Gate runner | `io.github.abigotado.youtrack-agent.gate1a` |
+
+Superseded in part (2026-12): for the CLI authority only, the signing
+identifier of the shipped standard CLI executable is
+`dev.abigotado.youtrack-agent-cli` (Developer ID Application, team
+`5XCS9FFW5Z`), distributed as a signed prebuilt Homebrew binary; see
+[Homebrew](homebrew.md). Every agent CLI uses the scheme `dev.abigotado.<cli>`,
+fixed before the first signed release because a leaf-pinned designated
+requirement makes a later change cost a re-login per profile. The outer application bundle identifier, the approval
+helper, the Gate runner and every registry identifier are unchanged and remain
+part of the unactivated approval protocol.
 
 The Gate runner is never embedded in a release, Cask, Formula, archive, or
 installed bundle. The CLI path exposed to users is always the executable inside

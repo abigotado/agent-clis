@@ -2,7 +2,7 @@ module github.com/abigotado/agent-clis/core
 
 go 1.26.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/godbus/dbus/v5 v5.2.4
