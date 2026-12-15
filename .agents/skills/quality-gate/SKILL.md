@@ -20,15 +20,14 @@ Then, at the repository root, the agent harness whenever anything under
 `.agents/` or any `<cli>/rules/` changed:
 
 ```bash
-python3 ~/.agents/compiler.py --source .agents --root . --scope project
-python3 ~/.agents/compiler.py --source .agents --root . --scope project --check
+python3 .agents/scripts/compiler.py
+python3 .agents/scripts/compiler.py --check
 python3 .agents/scripts/sync-rules.py --check
 python3 -m unittest discover -s .agents/tests -p 'test_*.py'
 ```
 
-The compiler is the machine-local global harness, not a vendored copy. If
-`~/.agents/compiler.py` is missing, report that rather than skipping the check
-silently.
+The compiler is the vendored copy at `.agents/scripts/compiler.py`. If it is missing or
+`--verify-vendored` fails, report that rather than skipping the check silently.
 
 Finally confirm the harness invariants:
 

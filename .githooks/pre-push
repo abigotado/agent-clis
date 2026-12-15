@@ -85,10 +85,11 @@ gate_tree() {
   fi
 }
 
-# The provider compiler is the machine-local global harness, so CI cannot run
-# it. Its mirrors are git-ignored, so they exist only in the real checkout and
-# describe only the .agents tree checked out there: a pushed tip whose .agents
-# tree differs cannot be verified against them, so it fails closed.
+# The provider compiler is vendored at .agents/scripts/compiler.py, so the push
+# never depends on the machine-local global harness. Its mirrors are git-ignored,
+# so they exist only in the real checkout and describe only the .agents tree
+# checked out there: a pushed tip whose .agents tree differs cannot be verified
+# against them, so it fails closed.
 check_provider_mirrors() {
   local commit=$1 python_bin="${AGENT_HARNESS_PYTHON:-python3}" tip_agents head_agents
   tip_agents=$(git rev-parse --verify "${commit}:.agents" 2>/dev/null || true)
@@ -101,13 +102,13 @@ check_provider_mirrors() {
   git diff --quiet HEAD -- .agents || fail ".agents has uncommitted changes; commit or discard them before pushing"
   untracked=$(git ls-files --others --exclude-standard -- .agents) || fail "cannot inspect untracked files under .agents"
   [ -z "$untracked" ] || fail ".agents has untracked files; commit or discard them before pushing"
-  local global_compiler="${HOME}/.agents/compiler.py"
-  if [ -f "$global_compiler" ]; then
-    "$python_bin" "$global_compiler" --source .agents --root . --scope project --check \
-      || fail "provider mirrors are out of date; recompile before pushing"
-  else
-    echo "pre-push: WARN: $global_compiler not found; skipped provider mirror check" >&2
-  fi
+  local compiler=.agents/scripts/compiler.py
+  [ -f "$compiler" ] \
+    || fail "$compiler is missing; merge origin/main, which vendors the provider compiler"
+  "$python_bin" "$compiler" --verify-vendored \
+    || fail "the vendored provider compiler does not match its pin; restore it or re-vendor with vendor.py"
+  "$python_bin" "$compiler" --check \
+    || fail "provider mirrors are out of date; run python3 $compiler, then push again"
 }
 
 # Read every pushed ref before running anything that could consume stdin.
