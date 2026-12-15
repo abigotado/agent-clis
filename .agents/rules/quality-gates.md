@@ -25,7 +25,7 @@ directory set there. `.githooks/install` is in `allow` in
 meaning `git config --get core.hooksPath` prints nothing. A custom hooks
 directory is the developer's to chain, never the agent's to overwrite.
 Uninstalling removes the gate and stays the developer's decision, which is why
-`.githooks/uninstall` sits in `ask`.
+`.githooks/uninstall` is denied to agents; a developer runs it by hand.
 
 A worktree whose config carries an inherited `core.hooksPath` needs
 `git config --worktree core.hooksPath .githooks`: `.githooks/install` uses
