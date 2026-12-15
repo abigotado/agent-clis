@@ -56,12 +56,12 @@ files in the repository. `.claude/` and `.codex/` are compiled outputs and are
 are compatibility mirrors that must match the canonical bodies; Cursor has no
 compile step, so they are the one generated artifact that is committed.
 
-The provider compiler is **not** vendored here — use the machine-local global
-harness, which is shared with the other repositories:
+The provider compiler is vendored at `.agents/scripts/compiler.py` and pinned by
+`compiler.pin`; it needs no machine-local setup:
 
 ```bash
-python3 ~/.agents/compiler.py --source .agents --root . --scope project
-python3 ~/.agents/compiler.py --source .agents --root . --scope project --check
+python3 .agents/scripts/compiler.py
+python3 .agents/scripts/compiler.py --check
 python3 .agents/scripts/sync-rules.py --check
 python3 -m unittest discover -s .agents/tests -p 'test_*.py'
 ```
