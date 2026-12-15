@@ -640,6 +640,14 @@ class VerifyPortableReadOnlyReleasePolicyTest < Minitest::Test
     assert_includes stderr, "must publish only portable read-only tar.gz archives"
   end
 
+  def test_rejects_an_archive_that_falls_back_to_default_files
+    changed = Marshal.load(Marshal.dump(CONFIG))
+    changed.fetch("archives").fetch(0).delete("files")
+    success, stderr = verify(changed)
+    refute success
+    assert_includes stderr, "must publish only portable read-only tar.gz archives"
+  end
+
   def test_rejects_enabled_release_or_checksum_settings
     changed = Marshal.load(Marshal.dump(CONFIG))
     changed["release"] = { "github" => { "owner" => "abigotado", "name" => "agent-clis" } }
