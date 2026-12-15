@@ -59,8 +59,8 @@ the hooks should use.
 The provider compiler is committed at `.agents/scripts/compiler.py`, a
 byte-identical copy of the global harness's compiler, with `compiler.pin` beside
 it naming the harness commit and sha256 it came from. The pre-push hook and CI
-run that copy, never the machine-local global compiler, so a change to the machine-local
-harness cannot break a push or this repository's CI. Contributors need no
+run that copy, never the global harness copy, so a change to the global harness
+cannot break a push or this repository's CI. Contributors need no
 `~/.agents`.
 
 `compiler.py --verify-vendored` fails when the copy no longer matches its pin.
