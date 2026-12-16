@@ -38,9 +38,9 @@ Tracked `.cursor/rules/*.mdc` files are compatibility mirrors rendered from
 ## Commands
 
 ```bash
-# Provider mirrors, via the machine-local global harness (not vendored here):
-python3 ~/.agents/compiler.py --source .agents --root . --scope project
-python3 ~/.agents/compiler.py --source .agents --root . --scope project --check
+# Provider mirrors, via the vendored compiler (needs no ~/.agents):
+python3 .agents/scripts/compiler.py
+python3 .agents/scripts/compiler.py --check
 
 # Cursor mirrors, via the one script this repository does carry:
 python3 .agents/scripts/sync-rules.py          # rewrite .cursor/rules/*.mdc
@@ -54,37 +54,42 @@ no arguments. Both scripts need the standard library only; set
 `AGENT_HARNESS_PYTHON` when the first `python3` on PATH is not the interpreter
 the hooks should use.
 
-## Why the compiler is not vendored, but the rule sync is
+## Why the compiler is vendored
 
-The provider compiler is deliberately **not** committed. The global harness can
-vendor it (`vendor.py` writes a byte-identical `.agents/scripts/compiler.py`
-plus a `compiler.pin`), which would let CI compile, but every compiler release
-would then need a manual re-vendor here, and the generated output this
-repository cares about is git-ignored anyway. One machine-local compiler, with
-this directory as the single source, is the trade made on purpose.
+The provider compiler is committed at `.agents/scripts/compiler.py`, a
+byte-identical copy of the global harness's compiler, with `compiler.pin` beside
+it naming the harness commit and sha256 it came from. The pre-push hook and CI
+run that copy, never the global harness copy, so a change to the global harness
+cannot break a push or this repository's CI. Contributors need no
+`~/.agents`.
 
-`scripts/sync-rules.py` **is** committed, for one reason: the global compiler
-emits nothing for Cursor, so there is no shared tool to fall back on. Cursor
-also has no compile step, which is why `.cursor/rules/*.mdc` is the one
-generated artifact the repository tracks.
+`compiler.py --verify-vendored` fails when the copy no longer matches its pin.
+Never edit the copy by hand; move it forward with the global harness's
+`vendor.py .agents/scripts` (or `agent-projects upgrade`) and review the result
+like any other commit.
 
-Two consequences of using the global compiler, worth knowing:
+`scripts/sync-rules.py` is committed for a separate reason: the compiler emits
+nothing for Cursor, so there is no shared tool to fall back on. Cursor also has
+no compile step, which is why `.cursor/rules/*.mdc` is the one generated
+artifact the repository tracks.
 
-- **CI cannot verify compilation** — a runner has no `~/.agents`. CI checks that
-  the mirrors stay untracked, that the Cursor mirrors are in sync, and that the
-  harness tests pass. Compile determinism is a local pre-push check.
+Two consequences worth knowing:
+
+- **CI verifies compilation.** It checks the pin, renders the mirrors into the
+  runner's checkout and runs `--check`, besides the untracked-mirror check, the
+  Cursor sync and the harness tests.
 - **No `.claude/CLAUDE.md` shim.** `providers/claude.toml` sets
   `instruction_shim = false`: the repository tracks its own root `CLAUDE.md`,
   and the shim's relative `@AGENTS.md` would resolve against `.claude/`, where
   no `AGENTS.md` exists. The first compile after the change prunes an older
   shim from that checkout.
-If the global compiler is ever out of date and a rename leaves stale generated
+If the vendored compiler is ever out of date and a rename leaves stale generated
 files behind, the output is git-ignored, so discarding and rebuilding is always
 safe:
 
 ```bash
 rm -rf .claude .codex
-python3 ~/.agents/compiler.py --source .agents --root . --scope project
+python3 .agents/scripts/compiler.py
 ```
 
 ## Hook paths

@@ -51,8 +51,10 @@ cd "$work/repo"
 git init -q -b main
 git config user.email t@example.invalid
 git config user.name t
-mkdir -p .githooks mod_a mod_b .agents
+mkdir -p .githooks mod_a mod_b .agents/scripts
 echo one >.agents/r.md
+# A stand-in for the vendored compiler: fakepy runs every harness script as a no-op.
+echo stub >.agents/scripts/compiler.py
 cp "$hook" .githooks/pre-push
 for module in mod_a mod_b; do
   printf 'module example.invalid/%s\n\ngo 1.22\n' "$module" >"$module/go.mod"
@@ -133,7 +135,7 @@ run <<<"refs/heads/x $good refs/heads/x $zero"
 check "dirty working tree does not fail a clean pushed commit" 0 "$status"
 git checkout -q -- mod_a/x.go
 
-# Provider-mirror branch: the compiler is absent here (HOME is a scratch dir).
+# Provider-mirror branch: the vendored compiler is a stub here (HOME is a scratch dir).
 export HOME="$work/home"; mkdir -p "$HOME"
 agents1=$good
 echo two >.agents/r.md && git commit -qam agents2
@@ -142,6 +144,28 @@ check "a tip whose .agents differs from HEAD fails closed" 1 "$status"
 contains "mirror refusal is explained" "$work/out" ".agents differs from the checked-out HEAD"
 run <<<"refs/heads/x $(git rev-parse HEAD) refs/heads/x $zero"
 check "HEAD with matching .agents passes" 0 "$status"
+# The vendored compiler fails closed: a pin mismatch, drifted mirrors, or a missing copy.
+for failing in --verify-vendored --check; do
+  cat >"$work/bin/fail$failing" <<PY
+#!/usr/bin/env bash
+if [ "\$1" = -c ]; then exec python3 "\$@"; fi
+case "\$1" in *compiler.py) ;; *) exit 0 ;; esac
+for arg in "\$@"; do [ "\$arg" = "$failing" ] && exit 1; done
+exit 0
+PY
+  chmod +x "$work/bin/fail$failing"
+done
+AGENT_HARNESS_PYTHON="$work/bin/fail--verify-vendored" run <<<"refs/heads/x $(git rev-parse HEAD) refs/heads/x $zero"
+check "a vendored compiler that fails its pin check fails closed" 1 "$status"
+contains "pin failure is explained" "$work/out" "does not match its pin"
+AGENT_HARNESS_PYTHON="$work/bin/fail--check" run <<<"refs/heads/x $(git rev-parse HEAD) refs/heads/x $zero"
+check "drifted provider mirrors fail closed" 1 "$status"
+contains "mirror drift is explained" "$work/out" "provider mirrors are out of date"
+git rm -q .agents/scripts/compiler.py && git commit -qm no-compiler
+run <<<"refs/heads/x $(git rev-parse HEAD) refs/heads/x $zero"
+check "a tree without the vendored compiler fails closed" 1 "$status"
+contains "missing compiler is explained" "$work/out" "is missing; merge origin/main"
+git reset -q --hard HEAD~1
 echo three >.agents/r.md
 run <<<"refs/heads/x $(git rev-parse HEAD) refs/heads/x $zero"
 check "uncommitted .agents changes fail closed" 1 "$status"

@@ -72,10 +72,9 @@ message that will not explain itself, so it is worth two minutes now.
 
 **`.claude/` and `.codex/`** are compiled from the root `.agents/` and are
 git-ignored.
-Never commit them. The compiler that produces them is deliberately *not*
-vendored in this repository — it lives in a machine-local harness — so you
-cannot regenerate them and do not need to. CI only checks that they stay
-untracked. (Hook commands render with an absolute path, so a committed copy
+Never commit them. The compiler that produces them is vendored at the repository root, in
+`.agents/scripts/compiler.py`; run `python3 .agents/scripts/compiler.py` from the
+root to regenerate them. CI checks that they stay untracked. (Hook commands render with an absolute path, so a committed copy
 would bake one machine's checkout into the repository.)
 
 **`.cursor/rules/*.mdc`** at the repository root are tracked mirrors of the

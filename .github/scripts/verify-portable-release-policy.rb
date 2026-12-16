@@ -783,6 +783,7 @@ archives = config.fetch("archives", [])
 expected_archive = {
   "id" => "portable-readonly", "ids" => ["portable-readonly"], "formats" => ["tar.gz"],
   "name_template" => "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}",
+  "files" => ["LICENSE", "README.md"],
 }
 unless archives == [expected_archive]
   errors << "release config must publish only portable read-only tar.gz archives"

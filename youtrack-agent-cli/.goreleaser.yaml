@@ -34,6 +34,11 @@ archives:
     formats:
       - tar.gz
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    # Explicit, so a new top-level file such as CHANGELOG.md never joins the
+    # published archive contract: LICENSE, README.md and the binary.
+    files:
+      - LICENSE
+      - README.md
 
 checksum:
   name_template: checksums.txt

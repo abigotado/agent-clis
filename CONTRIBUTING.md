@@ -103,10 +103,13 @@ fails the check):
 ruby .github/scripts/core-hygiene_test.rb
 ```
 
-and at the repository root:
+and at the repository root. The provider compiler is vendored in the repository,
+so you need no `~/.agents`; compile once before each push, because the
+pre-push hook fails when the git-ignored provider mirrors are missing or stale:
 
 ```bash
-python3 ~/.agents/compiler.py --source .agents --root . --scope project --check
+python3 .agents/scripts/compiler.py
+python3 .agents/scripts/compiler.py --check
 python3 .agents/scripts/sync-rules.py --check
 python3 -m unittest discover -s .agents/tests -p 'test_*.py'
 ```

@@ -102,12 +102,12 @@ The agent harness is compiled, not hand-written. `.claude/` and `.codex/` are
 generated and git-ignored; editing them directly is always wrong and the edit
 will be pruned on the next compile.
 
-The provider compiler is not vendored in this repository. Use the machine-local
-global harness:
+The provider compiler is vendored at `.agents/scripts/compiler.py` and pinned by
+`compiler.pin`; `--verify-vendored` checks it. The pre-push hook and CI run it:
 
 ```bash
-python3 ~/.agents/compiler.py --source .agents --root . --scope project
-python3 ~/.agents/compiler.py --source .agents --root . --scope project --check
+python3 .agents/scripts/compiler.py
+python3 .agents/scripts/compiler.py --check
 python3 .agents/scripts/sync-rules.py --check
 python3 -m unittest discover -s .agents/tests -p 'test_*.py'
 ```
@@ -116,10 +116,9 @@ After changing anything under `.agents/` or a `<cli>/rules/` file, run the
 compiler and the rule sync, then confirm `git status --porcelain` is clean and
 `git ls-files .claude .codex` is empty.
 
-CI cannot run the compiler — a runner has no `~/.agents`. It enforces what it
-can: that the generated mirrors stay untracked, that the Cursor mirrors are in
-sync, and that the harness tests pass. Compile determinism is a local check, so
-run it before pushing a change to `.agents/`.
+CI checks the pin, renders the mirrors and runs `--check`, and enforces that the
+generated mirrors stay untracked, that the Cursor mirrors are in sync, and that
+the harness tests pass.
 
 Every canonical rule file must be registered: shared rules in the `RULES` dict
 and per-CLI rules in the `CLI_RULES` dict of `.agents/scripts/sync-rules.py`. An

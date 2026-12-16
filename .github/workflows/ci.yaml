@@ -137,19 +137,15 @@ jobs:
       - name: Harness unit tests
         run: python3 -m unittest discover -s .agents/tests -p 'test_*.py'
 
-      # The provider compiler is not vendored — it lives in the machine-local
-      # global harness, which a runner does not have. Compile determinism is
-      # therefore a local pre-push check, not a CI check. What CI can still
-      # enforce is that nobody vendored it back in without the duplication that
-      # decision implies.
-      - name: Provider compiler must stay unvendored
+      # The provider compiler is vendored with a pin, so CI runs the same bytes
+      # as the pre-push hook and a harness change cannot alter this job.
+      - name: Vendored provider compiler matches its pin
+        run: python3 .agents/scripts/compiler.py --verify-vendored
+
+      - name: Provider mirrors render and are consistent
         run: |
-          if [ -e .agents/scripts/compiler.py ]; then
-            echo "::error::.agents/scripts/compiler.py is committed. The provider"
-            echo "::error::compiler is intentionally the global ~/.agents one; see"
-            echo "::error::.agents/README.md."
-            exit 1
-          fi
+          python3 .agents/scripts/compiler.py --quiet
+          python3 .agents/scripts/compiler.py --check
 
   # core/ is shared by every CLI, so its job is not selected by path: it runs
   # on every change and is not skippable.
