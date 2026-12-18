@@ -106,13 +106,15 @@ when a `PreToolUse` hook crashes, times out, or cannot find its interpreter.
 ## Agents and permissions
 
 Every role in `agents.toml` pins `claude_effort` to the level of the operator's
-delegation table (the orchestrator and cli-contract-guardian have no row there,
-so theirs is a judgement), and none caps its turns: a capped subagent stops
-without a report, and a reviewer stopped that way records no review. A pin is a
-fixed level, not a floor, and a value passed at spawn overrides it either way: a
-plan under the plan gate, a security or auth change, or a contract migration
-passes `effort: xhigh`, and a re-review after a fix passes `model: sonnet` with
-`effort: medium`.
+delegation table (only cli-contract-guardian has no row there; its `high` is a
+judgement), and none caps its turns: a capped subagent stops without a report,
+and a reviewer stopped that way records no review. A pin is a fixed level, not a
+floor, and a value passed at spawn overrides it either way: the planner runs at
+strong high (opus, or gpt-6.2-astra on Codex) under the plan gate; the advisor
+passes `effort: xhigh` on risk; the adversarial review and the reviewer run at
+strong xhigh (opus, or gpt-6.2-astra on Codex) on risk; a re-review after a fix
+passes `model: sonnet` with `effort: medium`, or opus high on a contract,
+authorization or recovery change.
 `reviewer` and `adversarial-review` close with `Reviewed commit: <sha>` and a
 verdict line, which is what the review record is keyed to.
 

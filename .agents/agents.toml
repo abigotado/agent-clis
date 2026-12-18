@@ -1,10 +1,14 @@
 # Each role pins `claude_effort` to the level the operator's delegation table
-# gives it (the orchestrator and cli-contract-guardian have no row there; `high`
-# is a judgement), so a call that omits `effort` runs at that level rather than
+# gives it (only cli-contract-guardian has no row there; its `high` is a
+# judgement), so a call that omits `effort` runs at that level rather than
 # being refused. A pin is a fixed level, not a floor, and a value passed at spawn
-# overrides it either way: a plan under the plan gate, a security or auth change,
-# and a contract migration pass `effort: xhigh`; a re-review after a fix passes
-# `model: sonnet` and `effort: medium`. No role caps its turns: a capped subagent stops without a report,
+# overrides it either way: the planner runs at strong high (opus, or
+# gpt-6.2-astra on Codex) under the plan gate; the advisor passes `effort:
+# xhigh` on risk (a security or auth change, a contract migration); the
+# adversarial review and the reviewer run at strong xhigh (opus, or
+# gpt-6.2-astra on Codex) on risk; a re-review after a fix passes `model:
+# sonnet` and `effort: medium`, or opus high on a contract, authorization or
+# recovery change. No role caps its turns: a capped subagent stops without a report,
 # and a reviewer stopped that way records no review.
 #
 # Only the orchestrator lists `Agent`. A Claude subagent cannot start another
@@ -15,11 +19,11 @@
 [agents.orchestrator]
 description = "Coordinate non-trivial agent-clis work through planning, advisory review, implementation, tests, review, and an independent second opinion."
 prompt_file = "agents/orchestrator.md"
-claude_model = "opus"
-claude_effort = "high"
+claude_model = "sonnet"
+claude_effort = "medium"
 claude_tools = ["Read", "Grep", "Glob", "Bash", "Agent"]
-codex_model = "gpt-5.6-sol"
-codex_reasoning_effort = "high"
+codex_model = "gpt-6.2-sol"
+codex_reasoning_effort = "medium"
 read_only = true
 
 [agents.planner]
@@ -28,7 +32,7 @@ prompt_file = "agents/planner.md"
 claude_model = "opus"
 claude_effort = "high"
 claude_tools = ["Read", "Grep", "Glob", "Bash"]
-codex_model = "gpt-5.6-sol"
+codex_model = "gpt-6.2-astra"
 codex_reasoning_effort = "high"
 read_only = true
 
@@ -38,7 +42,7 @@ prompt_file = "agents/advisor.md"
 claude_model = "opus"
 claude_effort = "high"
 claude_tools = ["Read", "Grep", "Glob", "Bash"]
-codex_model = "gpt-5.6-sol"
+codex_model = "gpt-6.2-astra"
 codex_reasoning_effort = "high"
 read_only = true
 
@@ -48,7 +52,7 @@ prompt_file = "agents/explorer.md"
 claude_model = "haiku"
 claude_effort = "medium"
 claude_tools = ["Read", "Grep", "Glob", "Bash"]
-codex_model = "gpt-5.6-terra"
+codex_model = "gpt-6.1-terra"
 codex_reasoning_effort = "medium"
 read_only = true
 
@@ -58,7 +62,7 @@ prompt_file = "agents/coder.md"
 claude_model = "sonnet"
 claude_effort = "medium"
 claude_tools = ["Read", "Grep", "Glob", "Edit", "Write", "Bash"]
-codex_model = "gpt-5.6-terra"
+codex_model = "gpt-6.2-sol"
 codex_reasoning_effort = "medium"
 read_only = false
 
@@ -68,7 +72,7 @@ prompt_file = "agents/test-writer.md"
 claude_model = "sonnet"
 claude_effort = "medium"
 claude_tools = ["Read", "Grep", "Glob", "Edit", "Write", "Bash"]
-codex_model = "gpt-5.6-terra"
+codex_model = "gpt-6.2-sol"
 codex_reasoning_effort = "medium"
 read_only = false
 
@@ -78,7 +82,7 @@ prompt_file = "agents/cli-contract-guardian.md"
 claude_model = "sonnet"
 claude_effort = "high"
 claude_tools = ["Read", "Grep", "Glob", "Bash"]
-codex_model = "gpt-5.6-terra"
+codex_model = "gpt-6.2-sol"
 codex_reasoning_effort = "high"
 read_only = true
 
@@ -88,16 +92,16 @@ prompt_file = "agents/reviewer.md"
 claude_model = "opus"
 claude_effort = "xhigh"
 claude_tools = ["Read", "Grep", "Glob", "Bash"]
-codex_model = "gpt-5.6-sol"
-codex_reasoning_effort = "high"
+codex_model = "gpt-6.2-astra"
+codex_reasoning_effort = "xhigh"
 read_only = true
 
 [agents.adversarial-review]
 description = "Independent second-opinion review of completed agent-clis changes; findings first, no implementation."
 prompt_file = "agents/adversarial-review.md"
-claude_model = "opus"
+claude_model = "sonnet"
 claude_effort = "high"
 claude_tools = ["Read", "Grep", "Glob", "Bash"]
-codex_model = "gpt-5.6-sol"
+codex_model = "gpt-6.2-sol"
 codex_reasoning_effort = "high"
 read_only = true
