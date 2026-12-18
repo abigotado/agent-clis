@@ -22,7 +22,9 @@ rules under [`rules/`](rules/) govern.
 
 `internal/cli` never imports `net/http`. `internal/confluence` never imports
 `internal/auth` or `internal/profile`. `internal/errx` imports nothing from this
-module. Anything user-facing goes through `internal/output`. Check this with
+module. `core/secretstore` is imported only from `darwin && cgo` files in
+`internal/auth` and `cmd/confluence-cli`; other builds must not depend on it.
+Anything user-facing goes through `internal/output`. Check this with
 `go list -deps` or an import grep, not by eye.
 
 ## Generated files

@@ -27,8 +27,9 @@ for _, tt := range tests {
 Test at boundaries, not internals.
 
 - **HTTP**: `net/http/httptest`. Never call the real Confluence API from a test.
-- **Keychain**: inject a fake `CredentialStore`. Tests never touch the real OS
-  keychain.
+- **Keychain**: inject a fake `CredentialStore`; for the native adapter, inject an
+  open function that returns `core`'s `secretstoretest.Memory`. Tests never touch
+  the real OS keychain.
 - **Filesystem**: `t.TempDir()`. Never write to the developer's real cache
   directory.
 - **Environment**: `t.Setenv()`. Never mutate `os.Environ` directly.

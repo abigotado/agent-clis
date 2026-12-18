@@ -29,8 +29,38 @@ settings before reporting the incident.
   exists.
 - Production HTTP requests refuse redirects and restrict credential-bearing
   origins to validated Atlassian hosts.
-- Keychain access uses Security.framework directly with UI disabled. The
-  project never invokes the `security` command to read credentials.
+- Credentials are stored through `core/secretstore`, in `darwin` cgo builds only.
+  It calls Security.framework directly with Keychain UI disabled; the project
+  never invokes the `security` command to read credentials. The store reads the
+  keychains in the user's search list and adds to the default keychain.
+- A save never updates an item in place: it stages the new value, deletes the old
+  item, adds a new one and removes the stage. No code path asks for an
+  allow-any-application access list. A save that fails part way returns an
+  error and can leave the new value only in the stage item.
+- Those builds disable core dumps (`RLIMIT_CORE`) before any command runs and
+  stop if that fails.
+- Linux, Windows and cgo-free macOS builds have no credential store and fail
+  closed with `KEYCHAIN_UNSUPPORTED`.
+- The release signature is planned as Developer ID with the hardened runtime and
+  identifier `dev.abigotado.confluence-cli`. No signed release exists yet. A
+  source build is developer mode and needs a new login after each rebuild.
+- Items written by earlier builds can be readable by any same-user application
+  until the profile is logged in again with a new API token and the old token is
+  revoked. This is advised, not enforced: see
+  [README](README.md#existing-items-one-transition).
+- A v0.1.x binary left on the machine can undo that. It answers a new item with
+  `KEYCHAIN_MIGRATION_REQUIRED` and suggests `auth migrate-keychain --yes`;
+  approving its macOS dialog makes the item with the new token readable by any
+  application. Check `which -a confluence-cli` and places outside `PATH` (such
+  as `~/go/bin`), and remove or replace old binaries before the transition.
+  Never run an old binary's `auth migrate-keychain` or `auth login` against a
+  profile logged in with this build, and deny any dialog asking to change access
+  to a `confluence-cli` item. If one was approved, log in again with a new token
+  using this build and revoke the exposed one.
+- Until the first signed monorepo release, the Homebrew formula is that old
+  v0.1.x build; installing or upgrading it does not provide these properties.
+- These Keychain properties come from the store's design and are tested here with
+  fakes; this CLI has not yet been verified against a real login keychain.
 - On Unix, the skill installer checks mode bits for the destination and all its
   ancestors, refusing components writable by the group or other users. A
   sticky shared ancestor is allowed only above an already-existing private
@@ -38,8 +68,8 @@ settings before reporting the incident.
   destinations are unsupported.
   Processes running as the same OS user remain inside the local trust boundary;
   do not target directories controlled by untrusted same-user automation.
-- Tests use fake stores and local HTTP servers; they never read or mutate the
-  real Keychain.
+- This module's tests use fake stores and local HTTP servers; they never read or
+  mutate the real Keychain.
 - Page dry-runs read only non-secret local profile metadata, bind confirmation
   to the exact profile identity (including optional expiry), and omit body
   content. Versioned Keychain payloads bind tokens to the full profile identity,

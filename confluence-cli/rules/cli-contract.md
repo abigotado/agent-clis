@@ -99,11 +99,11 @@ new one is justified; if the caller's next move is the same, it is a new
 | 2 | usage / validation | fix flags |
 | 3 | not found | check the name; `did_you_mean` is in the envelope |
 | 4 | ambiguous | pick from `candidates` |
-| 5 | auth | re-authenticate |
+| 5 | auth: missing, expired, rejected, or inaccessible credentials | follow `error.code` and `hint`; re-authenticate only when they say so |
 | 6 | retryable (rate limit, network) | back off, retry |
 | 7 | confirmation required | add `--yes` |
-| 8 | permission / scope denied | stop and request permission or scope |
-| 9 | conflict / stale state | re-read the Confluence object before retrying |
+| 8 | permission, scope, or local credential store denial | stop; follow `error.code` and `hint` |
+| 9 | conflict: Confluence resource or stored credential changed | re-read before retrying; follow `hint` |
 
 Two hazards that are easy to reintroduce:
 
@@ -112,6 +112,21 @@ Two hazards that are easy to reintroduce:
   that would make a crash look like a retryable result.
 - **Cobra returns a bare `1` on flag-parse errors** unless the root command sets
   `SilenceUsage` and a `SetFlagErrorFunc` that routes through `errx`.
+
+## Credential store codes
+
+New granularity here is `error.code`, never a new exit code. A store that cannot
+be used must never read as a missing or expired credential.
+
+| `error.code` | Exit |
+| --- | ---: |
+| `KEYCHAIN_MIGRATION_REQUIRED`, `KEYCHAIN_MIGRATION_RETIRED`, `KEYCHAIN_MIGRATION_CANCELED`, `KEYCHAIN_INTERACTION_REQUIRED`, `KEYCHAIN_UNSUPPORTED`, `CREDENTIAL_NOT_FOUND`, `LOGIN_INCOMPLETE` | 5 |
+| `CREDENTIAL_STORE_UNAVAILABLE`, `CREDENTIAL_STORE_READ_ONLY`, `CREDENTIAL_STORE_WRITE_DENIED` | 8 |
+| `CREDENTIAL_STORE_CONTENDED` | 9 |
+
+`auth migrate-keychain` stays accepted with `--yes` and `--dry-run` and always
+refuses. `KEYCHAIN_MIGRATION_UNAVAILABLE`, `KEYCHAIN_MIGRATION_BLOCKED` and
+`KEYCHAIN_ENTRY_NOT_FOUND` were removed; do not reuse those names.
 
 ## Flags
 
