@@ -74,14 +74,11 @@ func TestRunHappyPath(t *testing.T) {
 	}
 }
 
-// TestRunCommandsAreExact pins every argv, in order: the release list, each
-// asset download by ID, the tag ref read, and the four attestation verifies.
-func TestRunCommandsAreExact(t *testing.T) {
-	s := newScenario(t)
-	res, err := s.run()
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
+// runCommands is every argv Run starts on the happy path, in order: the gh
+// login check, the notarytool history preflight, the release list, each asset
+// download by ID, the tag ref read, and the four attestation verifies. Its
+// length is where Finish's commands start.
+func runCommands(s *scenario) [][]string {
 	work := s.params.WorkDir
 	download := func(name string) []string {
 		return []string{testGH, "api", "--hostname", "github.com", "-H", "Accept: application/octet-stream", fmt.Sprintf("repos/abigotado/agent-clis/releases/assets/%d", s.assetID(name))}
@@ -99,8 +96,9 @@ func TestRunCommandsAreExact(t *testing.T) {
 			"--hostname", "github.com",
 		}
 	}
-	want := [][]string{
+	return [][]string{
 		{testGH, "auth", "status", "--hostname", "github.com"},
+		{XcrunPath, "notarytool", "history", "--keychain-profile", "agent-clis-notary", "--output-format", "json"},
 		{testGH, "api", "--hostname", "github.com", "--paginate", "repos/abigotado/agent-clis/releases"},
 		download("checksums-darwin.txt"),
 		download("youtrack-agent-cli_0.13.0_darwin_amd64.tar.gz"),
@@ -111,6 +109,17 @@ func TestRunCommandsAreExact(t *testing.T) {
 		verify(filepath.Join(work, "youtrack-agent-cli_0.13.0_darwin_amd64.machostream")),
 		verify(filepath.Join(work, "youtrack-agent-cli_0.13.0_darwin_arm64.machostream")),
 	}
+}
+
+// TestRunCommandsAreExact pins every argv Run starts, in order, the notarytool
+// history preflight right after the gh login check and before any download.
+func TestRunCommandsAreExact(t *testing.T) {
+	s := newScenario(t)
+	res, err := s.run()
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	want := runCommands(s)
 	if len(s.calls) != len(want) {
 		t.Fatalf("got %d commands, want %d:\n%q", len(s.calls), len(want), s.calls)
 	}
@@ -119,21 +128,27 @@ func TestRunCommandsAreExact(t *testing.T) {
 			t.Errorf("command %d = %q\nwant        %q", i, s.calls[i], want[i])
 		}
 	}
-	if res.AMD64.StreamPath != want[8][3] || res.ARM64.StreamPath != want[9][3] {
+	if res.AMD64.StreamPath != want[len(want)-2][3] || res.ARM64.StreamPath != want[len(want)-1][3] {
 		t.Errorf("verified streams are not the Result's stream paths")
 	}
 }
 
 // TestRunPinsRepositoryAndNeverExecutesFiles proves from the runner records
-// that every gh call names the configured repository and that no command's
-// program is a downloaded or extracted file.
+// that every gh call names the configured repository, that the one other
+// command is the notarytool history preflight, and that no command's program
+// is a downloaded or extracted file.
 func TestRunPinsRepositoryAndNeverExecutesFiles(t *testing.T) {
 	s := newScenario(t)
 	if _, err := s.run(); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
 	work := s.params.WorkDir
+	histories := 0
 	for _, argv := range s.calls {
+		if slices.Equal(argv, notaryHistoryCommand()) {
+			histories++
+			continue
+		}
 		if argv[0] != testGH {
 			t.Errorf("program %q is not gh", argv[0])
 		}
@@ -150,6 +165,9 @@ func TestRunPinsRepositoryAndNeverExecutesFiles(t *testing.T) {
 		if !pinned {
 			t.Errorf("command %q does not name the repository %s", argv, testRepo)
 		}
+	}
+	if histories != 1 {
+		t.Errorf("%d notarytool history commands, want exactly one", histories)
 	}
 }
 

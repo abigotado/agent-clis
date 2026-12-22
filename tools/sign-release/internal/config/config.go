@@ -3,8 +3,9 @@
 // config.json is the single source for the signing identity and the release
 // asset names. The tap workflow and the formula renderer read the same file, so
 // the format is plain JSON and stays stable. Parse refuses unknown, duplicate and
-// differently cased fields and malformed values; a certificate hash that is still empty loads, so tests and
-// the tap workflow can read the rest, and CLI.ReadyToSign is the separate check
+// differently cased fields and malformed values; a certificate hash or a notary
+// profile name that is still empty loads, so tests and the tap workflow can read
+// the rest, and CLI.ReadyToSign and CLI.ReadyToNotarize are the separate checks
 // the signing tool runs before it does anything.
 package config
 
@@ -38,6 +39,10 @@ type CLI struct {
 	// CertSHA1 is the SHA-1 of the Developer ID leaf certificate: 40 hex
 	// characters, or empty until the operator supplies it.
 	CertSHA1 string `json:"cert_sha1"`
+	// NotaryProfile names the keychain profile `xcrun notarytool` reads its
+	// credentials from, or is empty until the operator creates one. It is a
+	// name only; the credentials stay in the Keychain.
+	NotaryProfile string `json:"notary_profile"`
 	// Formula is the Homebrew formula name.
 	Formula string `json:"formula"`
 	// TagPrefix precedes the version in a release tag.
@@ -92,9 +97,12 @@ var (
 	identifierPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
 	teamPattern       = regexp.MustCompile(`^[A-Z0-9]{10}$`)
 	sha1Pattern       = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
-	namePattern       = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
-	repoPattern       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
-	versionPattern    = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$`)
+	// notaryProfilePattern cannot start with "-", so the name can never be
+	// read as a flag of notarytool.
+	notaryProfilePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	namePattern          = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+	repoPattern          = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
+	versionPattern       = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$`)
 )
 
 const maxIdentifierLen = 128
@@ -129,12 +137,23 @@ func ValidateCertSHA1(sum string) error {
 	return nil
 }
 
+// ValidateNotaryProfile checks a notarytool keychain profile name: 1 to 64
+// letters, digits, dots, underscores and hyphens, starting with a letter or a
+// digit.
+func ValidateNotaryProfile(name string) error {
+	if !notaryProfilePattern.MatchString(name) {
+		return invalid("notary_profile", "%q is not 1 to 64 letters, digits, dots, underscores and hyphens starting with a letter or digit", name)
+	}
+	return nil
+}
+
 // Parse decodes and validates a configuration. Unknown fields, keys that
 // differ from a field name in case, duplicate keys at any level, trailing data
 // and malformed values are refused. jq and Ruby read the same file, so Go must
 // not accept a document they would read differently; encoding/json v2 matches
 // names case-sensitively and rejects duplicates by default. An empty cert_sha1
-// is accepted; use CLI.ReadyToSign before signing.
+// or notary_profile is accepted; use CLI.ReadyToSign and CLI.ReadyToNotarize
+// before signing.
 func Parse(data []byte) (Config, error) {
 	var c Config
 	if err := json.Unmarshal(data, &c, json.RejectUnknownMembers(true), json.MatchCaseInsensitiveNames(false)); err != nil {
@@ -201,6 +220,11 @@ func (c CLI) validate(name string) error {
 	if c.CertSHA1 != "" {
 		if err := ValidateCertSHA1(c.CertSHA1); err != nil {
 			return invalid(scope("cert_sha1"), "%s", reasonOf(err))
+		}
+	}
+	if c.NotaryProfile != "" {
+		if err := ValidateNotaryProfile(c.NotaryProfile); err != nil {
+			return invalid(scope("notary_profile"), "%s", reasonOf(err))
 		}
 	}
 	if !namePattern.MatchString(c.Formula) {
@@ -299,6 +323,21 @@ func (c CLI) ReadyToSign(name string) error {
 	}
 	if err := ValidateCertSHA1(c.CertSHA1); err != nil {
 		return &NotReadyError{CLI: name, Reason: "cert_sha1 is malformed; the operator must supply the 40-hex SHA-1 of the Developer ID Application certificate in tools/sign-release/config.json"}
+	}
+	return nil
+}
+
+// ReadyToNotarize reports whether the CLI names the notarytool keychain profile
+// notarization reads its credentials from. It refuses while notary_profile is
+// empty or malformed, telling the operator how to create the profile; a missing
+// profile stops the run, it never skips notarization.
+func (c CLI) ReadyToNotarize(name string) error {
+	const create = "the operator must create the keychain profile with `xcrun notarytool store-credentials <name>` and set notary_profile to that name in tools/sign-release/config.json"
+	if c.NotaryProfile == "" {
+		return &NotReadyError{CLI: name, Reason: "notary_profile is empty; " + create}
+	}
+	if err := ValidateNotaryProfile(c.NotaryProfile); err != nil {
+		return &NotReadyError{CLI: name, Reason: "notary_profile is malformed; " + create}
 	}
 	return nil
 }

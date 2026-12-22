@@ -23,8 +23,21 @@ const goldenRequirement = `=designated => identifier "dev.abigotado.youtrack-age
 
 func exitErr(code int) error { return &runner.ExitError{Program: "fake", Code: code} }
 
-// postRun is the commands Finish started, without the ten of Run.
-func (p *pub) postRun() [][]string { return p.s.calls[10:] }
+// postRun is the commands Finish started, without those of Run, whose exact
+// list TestRunCommandsAreExact pins.
+func (p *pub) postRun() [][]string { return p.s.calls[len(runCommands(p.s)):] }
+
+// notarySubmitCommand is the exact notarytool submit argv for the work
+// directory and the given --timeout.
+func notarySubmitCommand(work, timeout string) []string {
+	return []string{XcrunPath, "notarytool", "submit", filepath.Join(work, "notarize", testNotaryZip),
+		"--keychain-profile", testNotaryProfile, "--wait", "--timeout", timeout, "--output-format", "json", "--no-progress"}
+}
+
+// notaryLogCommandArgv is the exact notarytool log argv of the one submission.
+func notaryLogCommandArgv() []string {
+	return []string{XcrunPath, "notarytool", "log", testSubmissionID, "--keychain-profile", testNotaryProfile}
+}
 
 func TestFinishHappyPathCommandsAreExact(t *testing.T) {
 	p := newPub(t)
@@ -41,7 +54,7 @@ func TestFinishHappyPathCommandsAreExact(t *testing.T) {
 			[]string{CodesignPath, "--force", "--sign", testCertSHA, "--options", "runtime", "--timestamp",
 				"--identifier", testID, "--requirements", goldenRequirement, bin},
 			[]string{CodesignPath, "--verify", "--strict", "-R=" + goldenExpression, bin},
-			[]string{CodesignPath, "-dvv", bin},
+			[]string{CodesignPath, "-dvvv", bin},
 			[]string{CodesignPath, "-d", "-r-", bin},
 			[]string{CodesignPath, "-d", "--entitlements", "-", bin},
 		)
@@ -52,6 +65,8 @@ func TestFinishHappyPathCommandsAreExact(t *testing.T) {
 	list := []string{testGH, "api", "--hostname", "github.com", "--paginate", "repos/" + testRepo + "/releases"}
 	want = append(want,
 		[]string{testGH, "api", "--hostname", "github.com", "repos/" + testRepo + "/git/commits/" + testCommit},
+		notarySubmitCommand(work, "30m"),
+		notaryLogCommandArgv(),
 		list,
 		[]string{testGH, "release", "upload", testTag,
 			filepath.Join(signed, p.s.darwin[0]), filepath.Join(signed, p.s.darwin[1]), filepath.Join(signed, p.s.checksum),
@@ -68,7 +83,7 @@ func TestFinishHappyPathCommandsAreExact(t *testing.T) {
 	if len(p.patches) != 1 || string(p.patches[0]) != `{"draft":false}` {
 		t.Fatalf("PATCH bodies = %q, want exactly one `{\"draft\":false}`", p.patches)
 	}
-	if got.Tag != testTag || got.ReleaseID != testRelID || got.Commit != testCommit || len(got.Assets) != 3 {
+	if got.Tag != testTag || got.ReleaseID != testRelID || got.Commit != testCommit || len(got.Assets) != 3 || got.NotarySubmission != testSubmissionID {
 		t.Fatalf("Published = %+v", got)
 	}
 	for _, a := range got.Assets {
@@ -256,7 +271,7 @@ func wantNoPatch(t *testing.T, p *pub) {
 }
 
 func TestFinishVerifyFailsClosed(t *testing.T) {
-	good := goodDetailsText("/x")
+	good := goodDetailsText("/x", fakeCDHash(nil))
 	tests := []struct {
 		name   string
 		mutate func(p *pub)
@@ -665,36 +680,57 @@ func TestFinishPublishFailureDoesNotRetry(t *testing.T) {
 }
 
 // TestNoPatchFollowsAnyFailure fails each command of the happy path in turn,
-// from the first one Finish starts to the last before the PATCH, and requires
-// that the PATCH is never sent and that the run reports the failure.
+// from the first one Finish starts to the last before the PATCH, once with a
+// plain runner error and once with a non-zero exit, and requires that the
+// PATCH is never sent and that the run reports the failure. A failure before
+// the first upload, the notarytool submit and log included, uploads nothing.
 func TestNoPatchFollowsAnyFailure(t *testing.T) {
 	ref := newPub(t)
 	if _, err := ref.finish(goodAnswers); err != nil {
 		t.Fatalf("Finish() error = %v", err)
 	}
-	patchAt := 0
+	first := len(runCommands(ref.s)) + 1 // calls are numbered from 1
+	patchAt, uploadAt := 0, 0
 	for i, c := range ref.s.calls {
 		if isPatch(c) {
-			patchAt = i + 1 // calls are numbered from 1
+			patchAt = i + 1
+		}
+		if isUpload(c) && uploadAt == 0 {
+			uploadAt = i + 1
 		}
 	}
-	if patchAt <= 11 {
-		t.Fatalf("PATCH is command %d, want it after Run's ten and Finish's first", patchAt)
+	if patchAt <= first || uploadAt <= first {
+		t.Fatalf("PATCH is command %d and the upload %d, want both after Run's %d and Finish's first", patchAt, uploadAt, first-1)
 	}
-	for n := 11; n < patchAt; n++ {
-		p := newPub(t)
-		res, err := p.s.run()
-		if err != nil {
-			t.Fatalf("Run() error = %v", err)
+	for _, failErr := range []error{errFake, exitErr(1)} {
+		failed := map[string]bool{}
+		for n := first; n < patchAt; n++ {
+			p := newPub(t)
+			res, err := p.s.run()
+			if err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			p.failAt, p.failErr = n, failErr
+			c, _ := p.console(goodAnswers)
+			_, err = Finish(t.Context(), p.s, p.s.params, res, c)
+			cmd := p.s.calls[n-1]
+			if err == nil {
+				t.Fatalf("command %d (%q) failed with %v and Finish() returned nil", n, cmd, failErr)
+			}
+			if p.patchCount() != 0 {
+				t.Fatalf("command %d (%q) failed with %v and the PATCH was sent", n, cmd, failErr)
+			}
+			if n < uploadAt && p.uploadCount() != 0 {
+				t.Fatalf("command %d (%q) failed with %v before the upload and %d uploads ran", n, cmd, failErr, p.uploadCount())
+			}
+			for _, sub := range []string{"submit", "log"} {
+				if isNotary(cmd, sub) {
+					failed[sub] = true
+				}
+			}
 		}
-		p.failAt = n
-		c, _ := p.console(goodAnswers)
-		_, err = Finish(t.Context(), p.s, p.s.params, res, c)
-		if err == nil {
-			t.Fatalf("command %d (%q) failed and Finish() returned nil", n, p.s.calls[n-1])
-		}
-		if p.patchCount() != 0 {
-			t.Fatalf("command %d (%q) failed and the PATCH was sent", n, p.s.calls[n-1])
+		if !failed["submit"] || !failed["log"] {
+			t.Fatalf("failing with %v never reached notarytool submit and log: %v", failErr, failed)
 		}
 	}
 }
@@ -705,7 +741,8 @@ func TestFinishNeverExecutesABinary(t *testing.T) {
 		t.Fatalf("Finish() error = %v", err)
 	}
 	work := p.s.params.WorkDir
-	codesignVerbs := []string{"--force", "--verify", "-dvv", "-d"}
+	codesignVerbs := []string{"--force", "--verify", "-dvvv", "-d"}
+	notarySubs := []string{"history", "submit", "log"}
 	for _, argv := range p.s.calls {
 		switch argv[0] {
 		case testGH:
@@ -713,15 +750,46 @@ func TestFinishNeverExecutesABinary(t *testing.T) {
 			if !slices.Contains(codesignVerbs, argv[1]) {
 				t.Fatalf("codesign command %q is not a sign or an inspection", argv)
 			}
+		case XcrunPath:
+			if len(argv) < 3 || argv[1] != "notarytool" || !slices.Contains(notarySubs, argv[2]) {
+				t.Fatalf("xcrun command %q is not notarytool history, submit or log", argv)
+			}
 		default:
-			t.Fatalf("command %q starts a program that is neither gh nor codesign", argv)
+			t.Fatalf("command %q starts a program that is not gh, codesign or xcrun", argv)
 		}
 		if strings.HasPrefix(argv[0], work) {
 			t.Fatalf("command %q starts a file of the work directory", argv)
 		}
 	}
-	if p.codesignCount() != 10 {
-		t.Fatalf("%d codesign commands, want 5 per binary", p.codesignCount())
+	runLen := len(runCommands(p.s))
+	count := func(calls [][]string, keep func([]string) bool) int {
+		n := 0
+		for _, c := range calls {
+			if keep(c) {
+				n++
+			}
+		}
+		return n
+	}
+	inRun, inFinish := p.s.calls[:runLen], p.postRun()
+	for _, tc := range []struct {
+		what      string
+		calls     [][]string
+		keep      func([]string) bool
+		want      int
+		elsewhere [][]string
+	}{
+		{"codesign in Finish", inFinish, func(c []string) bool { return c[0] == CodesignPath }, 10, inRun},
+		{"notarytool history in Run", inRun, func(c []string) bool { return isNotary(c, "history") }, 1, inFinish},
+		{"notarytool submit in Finish", inFinish, func(c []string) bool { return isNotary(c, "submit") }, 1, inRun},
+		{"notarytool log in Finish", inFinish, func(c []string) bool { return isNotary(c, "log") }, 1, inRun},
+	} {
+		if n := count(tc.calls, tc.keep); n != tc.want {
+			t.Fatalf("%d %s commands, want %d", n, tc.what, tc.want)
+		}
+		if n := count(tc.elsewhere, tc.keep); n != 0 {
+			t.Fatalf("%d %s commands ran in the other phase, want none", n, tc.what)
+		}
 	}
 }
 
@@ -745,7 +813,7 @@ func TestFinishPrintsOneLinePerStep(t *testing.T) {
 	if _, err := Finish(t.Context(), p.s, p.s.params, res, c); err != nil {
 		t.Fatalf("Finish() error = %v", err)
 	}
-	for _, want := range []string{"immutable releases:", "sign amd64:", "sign arm64:", "repackage:", "upload:", "tag:", "publish:", "Type the tag " + testTag} {
+	for _, want := range []string{"immutable releases:", "sign amd64:", "sign arm64:", "notarize: submission " + testSubmissionID + " Accepted", "repackage:", "upload:", "tag:", "publish:", "Type the tag " + testTag} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("console output lacks %q:\n%s", want, out.String())
 		}

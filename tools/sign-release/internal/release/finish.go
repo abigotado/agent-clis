@@ -31,12 +31,15 @@ type Published struct {
 	ReleaseID int64
 	Commit    string
 	Assets    []PublishedAsset
+	// NotarySubmission is the id of Apple's accepted notarization submission.
+	NotarySubmission string
 }
 
 // Finish performs steps 6 to 11 on the Result of Run: it signs and verifies
-// both binaries, repackages the archives, uploads them to the draft, checks the
-// tag and publishes. The one PATCH that publishes is reached only when every
-// earlier step passed. Every command goes through r and none starts a binary.
+// both binaries, has Apple notarize them, repackages the archives, uploads
+// them to the draft, checks the tag and publishes. The one PATCH that
+// publishes is reached only when every earlier step passed. Every command goes
+// through r and none starts a binary.
 func Finish(ctx context.Context, r runner.Runner, p Params, res Result, c Console) (Published, error) {
 	pl := res.pl
 	if pl.tag == "" || res.Tag != pl.tag || res.ReleaseID <= 0 || !commitPattern.MatchString(res.Commit) {
@@ -61,19 +64,30 @@ func Finish(ctx context.Context, r runner.Runner, p Params, res Result, c Consol
 
 	arts := [2]Artifact{res.AMD64, res.ARM64}
 	var signed [2][]byte
+	var cdhashes [2]string
 	for i, art := range arts {
-		bin, err := signAndVerify(ctx, r, pl, res.limits, art)
+		bin, cdhash, err := signAndVerify(ctx, r, pl, res.limits, art)
 		if err != nil {
 			return Published{}, err
 		}
-		signed[i] = bin
+		signed[i], cdhashes[i] = bin, cdhash
 		say("sign %s: signed and verified, machodigest stream unchanged", pl.archives[i].arch)
 	}
 
+	// The commit time is the mtime of the notarized zip and of the archives.
 	mtime, err := commitTime(ctx, r, p.GH, pl, res.Commit)
 	if err != nil {
 		return Published{}, err
 	}
+	// Notarization runs on the signed and verified bytes, before the first
+	// confirmation and the upload; it changes no byte, so the archives below
+	// carry exactly what Apple notarized.
+	submission, err := notarize(ctx, r, p.WorkDir, pl, signed, cdhashes, mtime, pl.notaryWait+notaryGrace)
+	if err != nil {
+		return Published{}, err
+	}
+	say("notarize: submission %s Accepted, log clean, tickets for both cdhashes", submission)
+
 	files, err := repackage(p.WorkDir, pl, signed, arts, mtime)
 	if err != nil {
 		return Published{}, err
@@ -183,7 +197,7 @@ func Finish(ctx context.Context, r runner.Runner, p Params, res Result, c Consol
 	}
 	say("publish: release %d is public and immutable, tag %s unchanged", res.ReleaseID, pl.tag)
 
-	out := Published{Tag: pl.tag, ReleaseID: res.ReleaseID, Commit: res.Commit}
+	out := Published{Tag: pl.tag, ReleaseID: res.ReleaseID, Commit: res.Commit, NotarySubmission: submission}
 	for _, f := range files {
 		sum := sha256.Sum256(f.data)
 		out.Assets = append(out.Assets, PublishedAsset{Name: f.name, SHA256: hex.EncodeToString(sum[:])})

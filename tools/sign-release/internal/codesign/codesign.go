@@ -3,7 +3,7 @@
 //
 // Nothing here runs a program. The parsers take the output as a string, so the
 // runner that executes /usr/bin/codesign stays a separate seam and every check
-// is testable on any platform. codesign writes -dvv to stderr and -d -r- and
+// is testable on any platform. codesign writes -dvvv to stderr and -d -r- and
 // -d --entitlements - to stdout; the caller passes whichever stream carries the
 // text, and a first line of the form "Executable=/...", which codesign prints
 // to stderr, is ignored in all three.
@@ -130,7 +130,7 @@ func (e Expectation) designated() (string, error) {
 	return "designated => " + expr, nil
 }
 
-// Details is what `codesign -dvv` reports.
+// Details is what `codesign -dvvv` reports.
 type Details struct {
 	Identifier string
 	// Flags is the raw flags= value of the CodeDirectory line, such as
@@ -156,7 +156,7 @@ const runtimeFlag = 0x10000
 
 var flagsPattern = regexp.MustCompile(`(?:^|\s)flags=(0x[0-9a-fA-F]+)\(([^)]*)\)`)
 
-// ParseDetails reads the output of `codesign -dvv`. Each field it extracts may
+// ParseDetails reads the output of `codesign -dvvv`. Each field it extracts may
 // appear once; a repeated one is refused because the output would be ambiguous.
 // A field that is absent stays empty and Verify reports it.
 func ParseDetails(output string) (Details, error) {
@@ -326,7 +326,7 @@ func VerifyEntitlements(output string) error {
 
 // Outputs are the texts of the three codesign inspections of one binary.
 type Outputs struct {
-	// Details is `codesign -dvv`, from stderr.
+	// Details is `codesign -dvvv`, from stderr.
 	Details string
 	// Requirements is `codesign -d -r-`.
 	Requirements string

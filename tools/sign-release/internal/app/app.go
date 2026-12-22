@@ -115,7 +115,8 @@ func Main(ctx context.Context, d Deps) (code int) {
 
 func run(ctx context.Context, d Deps, cliName, version string, say func(string, ...any)) (err error) {
 	// Everything that needs no command runs first: the configuration, the CLI,
-	// its readiness to sign (a certificate hash must be set) and the version.
+	// its readiness to sign (a certificate hash must be set), its readiness to
+	// notarize (a notarytool keychain profile must be named) and the version.
 	cfg, err := config.Parse(d.ConfigJSON)
 	if err != nil {
 		return fmt.Errorf("config: %w", err)
@@ -127,6 +128,9 @@ func run(ctx context.Context, d Deps, cliName, version string, say func(string, 
 	exp, err := codesign.ExpectationFor(cliName, cli)
 	if err != nil {
 		return err
+	}
+	if err := cli.ReadyToNotarize(cliName); err != nil {
+		return fmt.Errorf("config: %w", err)
 	}
 	if _, err := config.ExpandName("x-"+config.VersionPlaceholder, version); err != nil {
 		return err
@@ -159,8 +163,10 @@ func run(ctx context.Context, d Deps, cliName, version string, say func(string, 
 		say("ignoring %s from the environment; gh's default config under the account's home (%s) is used", strings.Join(ignored, " and "), filepath.Join(home, ".config", "gh"))
 	}
 	limits := release.DefaultLimits()
-	// The stdout bound is the archive bound: gh prints a whole archive.
-	r, err := d.NewRunner(limits.MaxArchive, runner.MinimalEnv(environ, home), gh, release.CodesignPath)
+	// The stdout bound is the archive bound: gh prints a whole archive. xcrun is
+	// only ever started as `xcrun notarytool`, with the same minimal environment;
+	// notarytool reads its credentials from its own keychain profile.
+	r, err := d.NewRunner(limits.MaxArchive, runner.MinimalEnv(environ, home), gh, release.CodesignPath, release.XcrunPath)
 	if err != nil {
 		return fmt.Errorf("build the runner: %w", err)
 	}
@@ -183,6 +189,7 @@ func run(ctx context.Context, d Deps, cliName, version string, say func(string, 
 		return err
 	}
 	say("done: %s published as release %d at commit %s", pub.Tag, pub.ReleaseID, pub.Commit)
+	say("  notarized: Apple notary submission %s accepted", pub.NotarySubmission)
 	for _, a := range pub.Assets {
 		say("  %s  %s", a.SHA256, a.Name)
 	}

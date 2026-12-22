@@ -5,6 +5,22 @@ All notable changes to `youtrack-agent-cli` are listed here. Release tags are
 that version's GitHub release, so each section is written for the people who
 install it.
 
+## v0.13.1
+
+The macOS binaries are notarized.
+
+### Install
+
+- The macOS archives (`youtrack-agent-cli_0.13.1_darwin_arm64.tar.gz` and
+  `youtrack-agent-cli_0.13.1_darwin_amd64.tar.gz`) carry binaries signed with
+  the same Developer ID identity as v0.13.0 and now notarized by Apple, so a
+  copy downloaded with a browser passes Gatekeeper. A bare executable cannot
+  carry a stapled ticket, so Gatekeeper checks the ticket online the first
+  time a downloaded copy runs.
+- The identifier and the designated requirement are unchanged, so Keychain
+  access granted to v0.13.0 carries over without a re-login or a migration.
+- Commands, flags and output are unchanged.
+
 ## v0.13.0
 
 First release with signed macOS binaries.

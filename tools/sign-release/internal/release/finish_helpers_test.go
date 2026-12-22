@@ -1,12 +1,14 @@
 package release
 
 import (
+	"archive/zip"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -69,6 +71,22 @@ type pub struct {
 	// failTagReadAfterPatch makes tag reads after the PATCH fail.
 	failTagReadAfterPatch bool
 	failAt                int // the nth command (from 1, counting Run's too) fails; 0 never
+	// failErr is what the failAt command returns; nil selects errFake.
+	failErr error
+
+	// submitOut replaces the JSON notarytool submit prints; "" prints an
+	// Accepted submission with testSubmissionID. submitErr is its exit.
+	submitOut string
+	submitErr error
+	// onSubmit runs on the zip path before the fake notarytool reads the zip.
+	onSubmit func(path string)
+	// submitted is the zip as the fake notarytool read it at submit time.
+	submitted []byte
+	// logOut replaces the generated log when non-empty; logTweak edits the
+	// generated one before it is printed. logErr is the log command's exit.
+	logOut   string
+	logTweak func(log map[string]any)
+	logErr   error
 
 	nextID    int64
 	published bool
@@ -99,16 +117,34 @@ func newPub(t *testing.T) *pub {
 		t.Fatalf("Requirement() error = %v", err)
 	}
 	p.requirements = strings.TrimPrefix(req, "=") + "\n"
-	p.detailsOut = goodDetailsText("/work/youtrack-agent-cli")
 	p.s.intercept = p.intercept
 	return p
 }
 
-func goodDetailsText(path string) string {
+// testSubmissionID is the id the fake notarytool gives the one submission.
+const testSubmissionID = "2efe2717-52ef-43a5-96dc-0797e4ca1041"
+
+// fakeCDHash stands in for the CDHash of a signed binary: 20 bytes derived
+// from its contents, so the fake codesign and the fake notary log agree only
+// when both saw the same bytes.
+func fakeCDHash(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:20])
+}
+
+// goodDetailsText is what codesign -dvvv prints for a good signature with the
+// given CDHash. The CandidateCDHash lines come before the CDHash= line, as
+// codesign prints them, and must not be read as the CDHash.
+func goodDetailsText(path, cdhash string) string {
 	return "Executable=" + path + `
 Identifier=` + testID + `
 Format=Mach-O thin (arm64)
 CodeDirectory v=20500 size=3730 flags=0x10000(runtime) hashes=111+2 location=embedded
+Hash type=sha256 size=32
+CandidateCDHash sha256=` + strings.Repeat("c", 40) + `
+CandidateCDHashFull sha256=` + strings.Repeat("c", 64) + `
+Hash choices=sha256
+CDHash=` + cdhash + `
 Signature size=9013
 Authority=Developer ID Application: Test (` + testTeam + `)
 Timestamp=Nov 23, 2026 at 10:00:00
@@ -139,6 +175,9 @@ func (p *pub) isTagRef(argv []string) bool {
 
 func (p *pub) intercept(argv []string, stdin []byte) ([]byte, []byte, error, bool) {
 	if p.failAt > 0 && len(p.s.calls) == p.failAt {
+		if p.failErr != nil {
+			return nil, nil, p.failErr, true
+		}
 		return nil, nil, errFake, true
 	}
 	if len(p.uploads) > 0 && slices.Contains(argv, "Accept: application/octet-stream") {
@@ -166,6 +205,10 @@ func (p *pub) intercept(argv []string, stdin []byte) ([]byte, []byte, error, boo
 	switch {
 	case argv[0] == CodesignPath:
 		return p.codesign(argv)
+	case argv[0] == XcrunPath && len(argv) > 2 && argv[1] == "notarytool" && argv[2] == "submit":
+		return p.notarySubmit(argv)
+	case argv[0] == XcrunPath && len(argv) > 2 && argv[1] == "notarytool" && argv[2] == "log":
+		return p.notaryLog(argv)
 	case len(argv) == 5 && argv[1] == "api" && argv[4] == "repos/"+testRepo+"/immutable-releases":
 		p.immutableReads++
 		if out, ok := p.immutableOutAt[p.immutableReads]; ok {
@@ -218,8 +261,16 @@ func (p *pub) codesign(argv []string) ([]byte, []byte, error, bool) {
 			return nil, []byte("line 1:1: unexpected token"), &runner.ExitError{Program: CodesignPath, Code: 1}, true
 		}
 		return nil, nil, p.verifyErr, true
-	case argv[1] == "-dvv":
-		return nil, []byte(p.detailsOut), nil, true
+	case len(argv) == 3 && argv[1] == "-dvvv":
+		if p.detailsOut != "" {
+			return nil, []byte(p.detailsOut), nil, true
+		}
+		b, err := os.ReadFile(bin)
+		if err != nil {
+			p.t.Errorf("fake codesign cannot read %s: %v", bin, err)
+			return nil, nil, err, true
+		}
+		return nil, []byte(goodDetailsText(bin, fakeCDHash(b))), nil, true
 	case slices.Equal(argv[1:3], []string{"-d", "-r-"}):
 		return []byte(p.requirements), []byte("Executable=" + bin + "\n"), nil, true
 	case slices.Equal(argv[1:4], []string{"-d", "--entitlements", "-"}):
@@ -234,7 +285,7 @@ func (p *pub) upload(argv []string) ([]byte, []byte, error, bool) {
 	if p.uploadErr != nil && !p.uploadApplied {
 		return nil, []byte("HTTP 422"), p.uploadErr, true
 	}
-	// gh release upload <tag> <files>... --clobber --repo <repo>
+	// argv: <gh> release upload <tag> <files>... --clobber --repo <repo>
 	for _, path := range argv[4 : len(argv)-3] {
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -256,6 +307,121 @@ func (p *pub) upload(argv []string) ([]byte, []byte, error, bool) {
 		s.files[name] = data
 	}
 	return nil, nil, p.uploadErr, true
+}
+
+// notarySubmit is Apple's side of notarytool submit: it reads the zip at the
+// path it was given, as notarytool uploads it, and answers with the verdict.
+func (p *pub) notarySubmit(argv []string) ([]byte, []byte, error, bool) {
+	if len(argv) != 12 {
+		p.t.Errorf("unexpected notarytool submit %q", argv)
+		return nil, nil, errFake, true
+	}
+	path := argv[3]
+	if p.onSubmit != nil {
+		p.onSubmit(path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		p.t.Errorf("fake notarytool cannot read %s: %v", path, err)
+		return nil, nil, err, true
+	}
+	p.submitted = data
+	out := p.submitOut
+	if out == "" {
+		out = `{"id":"` + testSubmissionID + `","status":"Accepted","message":"Processing complete"}`
+	}
+	if p.submitErr != nil {
+		return []byte(out), []byte("Error: submission failed"), p.submitErr, true
+	}
+	return []byte(out), nil, nil, true
+}
+
+// notaryLog is Apple's log of the one submission, generated from the zip the
+// fake read at submit time: its sha256 and, per member, the path, architecture
+// and the CDHash of the member's bytes.
+func (p *pub) notaryLog(argv []string) ([]byte, []byte, error, bool) {
+	if !slices.Equal(argv, []string{XcrunPath, "notarytool", "log", testSubmissionID, "--keychain-profile", testNotaryProfile}) {
+		p.t.Errorf("unexpected notarytool log %q", argv)
+		return nil, nil, errFake, true
+	}
+	if p.logErr != nil {
+		return nil, []byte("Error: HTTP status code: 503"), p.logErr, true
+	}
+	if p.logOut != "" {
+		return []byte(p.logOut), nil, nil, true
+	}
+	if p.submitted == nil {
+		p.t.Errorf("notarytool log before any submission")
+		return nil, nil, errFake, true
+	}
+	zr, err := zip.NewReader(bytes.NewReader(p.submitted), int64(len(p.submitted)))
+	if err != nil {
+		p.t.Errorf("fake notarytool cannot read the submitted zip: %v", err)
+		return nil, nil, err, true
+	}
+	zipName := testNotaryZip
+	archOf := map[string]string{"darwin_amd64": "x86_64", "darwin_arm64": "arm64"}
+	var tickets []any
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			p.t.Errorf("open zip member %s: %v", f.Name, err)
+			return nil, nil, err, true
+		}
+		data, err := io.ReadAll(rc)
+		if cerr := rc.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			p.t.Errorf("read zip member %s: %v", f.Name, err)
+			return nil, nil, err, true
+		}
+		dir, _, _ := strings.Cut(f.Name, "/")
+		tickets = append(tickets, map[string]any{
+			"path":            zipName + "/" + f.Name,
+			"digestAlgorithm": "SHA-256",
+			"cdhash":          fakeCDHash(data),
+			"arch":            archOf[dir],
+		})
+	}
+	sum := sha256.Sum256(p.submitted)
+	log := map[string]any{
+		"logFormatVersion": 1,
+		"jobId":            testSubmissionID,
+		"status":           "Accepted",
+		"statusSummary":    "Ready for distribution",
+		"statusCode":       0,
+		"archiveFilename":  zipName,
+		"uploadDate":       "2026-11-23T10:00:00.000Z",
+		"sha256":           hex.EncodeToString(sum[:]),
+		"ticketContents":   tickets,
+		"issues":           nil,
+	}
+	if p.logTweak != nil {
+		p.logTweak(log)
+	}
+	data, err := json.Marshal(log)
+	if err != nil {
+		p.t.Fatalf("marshal notary log: %v", err)
+	}
+	return data, nil, nil, true
+}
+
+// testNotaryZip is the zip file name the notary log prefixes every path with.
+const testNotaryZip = testCLI + "_" + testVersion + "_darwin.zip"
+
+func isNotary(argv []string, sub string) bool {
+	return len(argv) > 2 && argv[0] == XcrunPath && argv[1] == "notarytool" && argv[2] == sub
+}
+
+func (p *pub) notaryCount(sub string) int {
+	n := 0
+	for _, c := range p.s.calls {
+		if isNotary(c, sub) {
+			n++
+		}
+	}
+	return n
 }
 
 func (p *pub) releaseJSON() string {

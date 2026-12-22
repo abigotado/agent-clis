@@ -1,9 +1,10 @@
 # sign-release
 
-Signs the darwin archives of a draft release on the operator's Mac, uploads
-them and publishes the release. It is the only place the Developer ID signing
-key is used: CI builds and attests unsigned darwin binaries, and this tool
-signs them after verifying that they are the ones CI built.
+Signs the darwin archives of a draft release on the operator's Mac, has Apple
+notarize the signed binaries, uploads them and publishes the release. It is the
+only place the Developer ID signing key and the notary credential are used: CI
+builds and attests unsigned darwin binaries, and this tool signs and notarizes
+them after verifying that they are the ones CI built.
 
 ```bash
 cd tools/sign-release
@@ -24,9 +25,13 @@ release refuses at once.
 ## What it does and never does
 
 - It never executes a binary: not the downloaded one and not the signed one.
-  The only programs it starts are `gh` and `/usr/bin/codesign`.
-- It never handles a key file or a passphrase. `codesign` finds the identity in
-  the login keychain and macOS asks you for access.
+  The only programs it starts are `gh`, `/usr/bin/codesign` and
+  `/usr/bin/xcrun`, the last only as `xcrun notarytool history`, `submit` and
+  `log`.
+- It never handles a key file, a password, a token or a passphrase. `codesign`
+  finds the identity in the login keychain and macOS asks you for access.
+  `notarytool` gets only `--keychain-profile <name>` and reads the stored
+  credential itself; no other credential flag is ever passed.
 - No signing key goes to CI.
 - It signs only a binary whose machodigest stream carries a `release.yaml`
   attestation for the tag's commit, and it checks that signing changed only the
@@ -59,11 +64,57 @@ but does not claim protection against such a process.
   used. A network that needs a proxy therefore fails closed.
   `gh`'s own config file (for example `http_unix_socket`) is trusted: whoever
   can write it controls where `gh` sends its requests.
+- A notarytool keychain profile whose name is `notary_profile` in
+  `config.json` (`agent-clis-notary`), created once as described in
+  [One-time notarization setup](#one-time-notarization-setup). The tool refuses
+  to start while `notary_profile` is empty or malformed, and refuses before any
+  download when `xcrun notarytool history` cannot use the profile; it never
+  skips notarization. `xcrun` must find `notarytool` through the `xcode-select`
+  default (Xcode or the Command Line Tools); `DEVELOPER_DIR` and the other
+  toolchain variables are ignored like the rest of the environment.
 - Immutable releases enabled on the repository (a repository-wide setting).
   Published assets of an immutable release cannot be changed.
 - The draft release that CI produced for the `youtrack-agent-cli/vX.Y.Z` tag:
   exactly one draft with that tag and exactly six assets (two Linux archives,
   `checksums.txt`, two darwin archives, `checksums-darwin.txt`).
+
+## One-time notarization setup
+
+Notarization needs an Apple credential that only the operator holds. Store it
+once in the login keychain under the profile name `agent-clis-notary`; the tool
+never sees it. Choose one of the two kinds:
+
+- **App Store Connect API key (preferred).** In App Store Connect, Users and
+  Access, Integrations, create a Team key with the Developer role and download
+  the `.p8` file (it can be downloaded only once). Note its Key ID and the
+  Issuer ID, then:
+
+  ```bash
+  xcrun notarytool store-credentials agent-clis-notary \
+    --key <path-to-AuthKey_KEYID.p8> --key-id <KEYID> --issuer <issuer-uuid>
+  ```
+
+  The key now lives in the keychain item. Delete the `.p8` file afterwards; a
+  key that leaks is revoked in App Store Connect.
+- **App-specific password.** At account.apple.com, Sign-In and Security,
+  create an app-specific password for the Apple ID of the developer account,
+  then:
+
+  ```bash
+  xcrun notarytool store-credentials agent-clis-notary \
+    --apple-id <apple-id> --team-id 5XCS9FFW5Z
+  ```
+
+  Type the password at the prompt. Never pass it with `--password`: a command
+  line is visible to other processes and lands in shell history.
+
+`store-credentials` validates the credential with Apple before it saves it.
+Check the profile afterwards; this is the same call the tool makes before it
+downloads anything:
+
+```bash
+xcrun notarytool history --keychain-profile agent-clis-notary
+```
 
 ## The run, in order
 
@@ -71,10 +122,14 @@ Progress lines go to stderr, one after each group of steps. Any mismatch is a
 refusal that names the step; nothing is published after one.
 
 1. **Checks before any command.** The configuration parses, the CLI is ready
-   to sign (certificate hash set) and the version is a plain semantic version.
-   The whole-run lock for the repository and tag is taken. Then the account's
-   home is looked up, `gh` is located on `PATH` once and its symbolic links are
-   resolved, and `gh auth status --hostname github.com` must pass.
+   to sign (certificate hash set) and to notarize (`notary_profile` set), and
+   the version is a plain semantic version. The whole-run lock for the
+   repository and tag is taken. Then the account's home is looked up, `gh` is
+   located on `PATH` once and its symbolic links are resolved, `gh auth status
+   --hostname github.com` must pass, and `xcrun notarytool history
+   --keychain-profile <profile> --output-format json` must exit 0 and print a
+   JSON object with a `history` list, which proves the profile exists and Apple
+   accepts its credential before anything is downloaded or signed.
 2. **Resolve.** The release list is read; exactly one release has the tag, it
    is a draft and it carries exactly the expected assets.
 3. **Download and checksum.** `checksums-darwin.txt` and both darwin archives
@@ -105,17 +160,35 @@ refusal that names the step; nothing is published after one.
    **macOS shows one Keychain prompt per binary. Choose Allow, never Always
    Allow.**
 9. **Verify.** `codesign --verify --strict -R=...` must exit 0, and
-   `codesign -dvv`, `-d -r-` and `-d --entitlements -` must show the expected
+   `codesign -dvvv`, `-d -r-` and `-d --entitlements -` must show the expected
    identifier, the hardened runtime flag, the team identifier, a secure
-   timestamp, exactly the leaf-pinned requirement (no implicit one) and no
-   entitlements. The signed binary's machodigest stream must be byte-identical
-   to the attested stream: signing may change only the signature.
-10. **Repackage.** New `.tar.gz` archives are written deterministically (same
+   timestamp, a `CDHash=` of 40 hex characters, exactly the leaf-pinned
+   requirement (no implicit one) and no entitlements. The signed binary's
+   machodigest stream must be byte-identical to the attested stream: signing
+   may change only the signature.
+10. **Notarize.** Both signed binaries go into one zip (stored, not
+    compressed; entries `darwin_amd64/<binary>` and `darwin_arm64/<binary>`,
+    mode 0755) written to `notarize/` in the work directory and read back
+    before the submit, which must return the same bytes. Then
+    `xcrun notarytool submit <zip> --keychain-profile <profile> --wait
+    --timeout 30m --output-format json --no-progress` runs. The result must be
+    a submission UUID with status `Accepted`; `Invalid`, `Rejected`, a status
+    still `In Progress` after the timeout, a non-zero exit or the tool's own
+    backstop (the wait plus five minutes) refuses. Then
+    `xcrun notarytool log <id> --keychain-profile <profile>` must show the
+    same job ID, status `Accepted`, the sha256 of the zip, no issues at all
+    (a warning refuses too) and exactly two tickets, one per architecture
+    (`x86_64` and `arm64`), each with digest algorithm `SHA-256`, the path of
+    that binary in the zip and the `CDHash` codesign printed for it. A ticket
+    for a bare executable cannot be stapled, so Gatekeeper looks it up online.
+    A refusal here that names a log field means Apple's format changed: report
+    it, and do not loosen the check to get past it.
+11. **Repackage.** New `.tar.gz` archives are written deterministically (same
     names and entries, USTAR, uid and gid 0, mtime equal to the tagged commit's
     committer date, modes 0755 for the binary and 0644 for the rest, a fixed
     gzip header) with a new `checksums-darwin.txt`.
-11. **First confirmation.** Type the tag. The answer must match exactly.
-12. **Upload.** The releases are listed: exactly one has the tag and it is the
+12. **First confirmation.** Type the tag. The answer must match exactly.
+13. **Upload.** The releases are listed: exactly one has the tag and it is the
     pinned release, still a draft. Each file in `signed/` is read again and must
     equal the bytes built and verified. Then `gh release upload <tag> <files>
     --clobber --repo github.com/<repo>` replaces the three darwin assets, and
@@ -123,14 +196,14 @@ refusal that names the step; nothing is published after one.
     read again by ID: still a draft, exactly the same asset set, the Linux assets
     untouched, and each darwin asset's `digest` equals the local sha256 (an
     asset without a `digest` is downloaded and hashed).
-13. **Tag check.** The tag must still point at the attested commit.
-14. **Second confirmation.** Type the tag again. Right after the answer the tag
+14. **Tag check.** The tag must still point at the attested commit.
+15. **Second confirmation.** Type the tag again. Right after the answer the tag
     is checked once more, the release is read again by ID (still a draft, the
     exact asset set, the digests, the Linux asset IDs) and immutable releases
     must still be enabled.
-15. **Publish.** `gh api -X PATCH repos/<repo>/releases/<id> --input -` with the
+16. **Publish.** `gh api -X PATCH repos/<repo>/releases/<id> --input -` with the
     body `{"draft":false}`. There is no `tag_name` and no `target_commitish`.
-16. **Re-read.** The release is read by ID: not a draft, `immutable` is true,
+17. **Re-read.** The release is read by ID: not a draft, `immutable` is true,
     the tag is unchanged, the assets and digests are unchanged and the tag still
     points at the commit.
 
@@ -147,8 +220,8 @@ created 0700 if missing and refused unless it is a real directory, not a
 symbolic link, owned by the current user, with mode 0700) and keeps it after the run. It holds the release files and
 the signed binaries, and no secrets: the downloaded archives and
 `checksums-darwin.txt` (the originals) at the top, one directory per
-architecture with the extracted files, the machodigest streams and `signed/`
-with the three uploaded files.
+architecture with the extracted files, the machodigest streams, `notarize/`
+with the zip submitted to Apple, and `signed/` with the three uploaded files.
 
 The tool checks owners and mode bits on every directory from `/` down to
 `~/Library/Caches/sign-release/work`, but it cannot see ACLs: no ACL on any of
@@ -161,10 +234,18 @@ the draft, so keep it until that is done. Delete it afterwards.
 
 ## Failure and recovery
 
-- **Before the upload (steps 1 to 11).** Nothing on GitHub changed. Fix the
+- **Before the upload (steps 1 to 12).** Nothing on GitHub changed. Fix the
   cause and run again; the tool starts from the beginning in a new work
-  directory.
-- **After the upload, before the publish (steps 12 to 14).** The draft may now
+  directory. A rerun after the notarize step signs again (a new timestamp, so
+  new CDHashes) and makes a new submission; an earlier submission left behind
+  is harmless.
+- **Notarization refused or timed out (step 10).** The refusal names the
+  submission ID when it is known. Read Apple's verdict with
+  `xcrun notarytool log <id> --keychain-profile agent-clis-notary`; after a
+  timeout Apple may still be processing it, and
+  `xcrun notarytool history --keychain-profile agent-clis-notary` lists it.
+  Fix the cause and run again.
+- **After the upload, before the publish (steps 13 to 15).** The draft may now
   carry signed darwin assets that no attestation covers, and a re-run refuses
   such a draft. The error names the work directory. Restore the originals, then
   run again:
@@ -192,6 +273,15 @@ the draft, so keep it until that is done. Delete it afterwards.
 - **A check after the publish fails.** The release is public and immutable, and
   its assets cannot be changed. Cut the next patch version and never
   re-upload.
+
+## After the publish: check Gatekeeper
+
+Download the darwin archive for your Mac from the published release with a
+browser, unpack it in Finder and run `spctl -a -vv -t install` on the
+extracted binary. It must print `accepted` and `source=Notarized Developer ID`.
+The full check, including how to confirm the copy came from a browser, is step
+3 of [Verifying a
+download](../../youtrack-agent-cli/docs/homebrew.md#verifying-a-download).
 
 ## First run: compare the attestation output
 

@@ -16,6 +16,7 @@ const (
 	StepAttest    Step = "attest"
 	StepSign      Step = "sign"
 	StepVerify    Step = "verify"
+	StepNotarize  Step = "notarize"
 	StepRepackage Step = "repackage"
 	StepImmutable Step = "immutable"
 	StepConfirm   Step = "confirm"

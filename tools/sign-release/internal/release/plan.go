@@ -1,11 +1,13 @@
 // Package release implements the sign-release design. Run covers steps 1 to 5:
-// it resolves the draft release, downloads and checks the darwin assets,
-// unpacks the archives, parses the binaries and verifies their attestations.
-// Finish covers steps 6 to 11: it signs and verifies the binaries, repackages
+// it checks the gh login and the notarytool keychain profile, resolves the
+// draft release, downloads and checks the darwin assets, unpacks the archives,
+// parses the binaries and verifies their attestations. Finish covers steps 6 to
+// 11: it signs and verifies the binaries, has Apple notarize them, repackages
 // the archives deterministically, uploads them to the draft, checks the tag and
 // publishes. Every external command goes through a runner.Runner, and nothing
 // downloaded, extracted or signed is ever executed: the only programs the tool
-// starts are gh and /usr/bin/codesign.
+// starts are gh, /usr/bin/codesign and /usr/bin/xcrun, the last only as
+// `xcrun notarytool` with its history, submit and log subcommands.
 package release
 
 import (
@@ -14,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/abigotado/agent-clis/tools/sign-release/internal/codesign"
 	"github.com/abigotado/agent-clis/tools/sign-release/internal/config"
@@ -63,7 +66,15 @@ type Params struct {
 	WorkDir string
 	// Limits bounds the reads; the zero value selects DefaultLimits.
 	Limits Limits
+	// NotaryWait is how long notarytool waits for Apple's verdict, passed as
+	// its --timeout. It must be a positive whole number of minutes; zero
+	// selects DefaultNotaryWait.
+	NotaryWait time.Duration
 }
+
+// DefaultNotaryWait is the notarytool --timeout used when Params.NotaryWait is
+// zero.
+const DefaultNotaryWait = 30 * time.Minute
 
 type archivePlan struct {
 	arch string
@@ -81,12 +92,18 @@ type plan struct {
 	archives  [2]archivePlan
 	checksums string
 	expected  []string // every asset name the release must carry, sorted
+	version   string
+	// notaryProfile is the notarytool keychain profile name, validated so it
+	// cannot be read as a flag.
+	notaryProfile string
+	// notaryWait is the validated notarytool --timeout, whole minutes.
+	notaryWait time.Duration
 }
 
 // preflight validates everything that needs no command: the configuration
 // itself (a Config built in code is not trusted), the work directory,
-// the limits, the configuration, the CLI, its readiness to sign and the
-// asset names. It runs before the first gh call.
+// the limits and the notary wait, the configuration, the CLI, its readiness to
+// sign and to notarize, and the asset names. It runs before the first gh call.
 func preflight(p Params) (plan, Limits, error) {
 	if err := p.Config.Validate(); err != nil {
 		return plan{}, Limits{}, fmt.Errorf("preflight: %w", err)
@@ -98,11 +115,21 @@ func preflight(p Params) (plan, Limits, error) {
 	if err := limits.validate(); err != nil {
 		return plan{}, Limits{}, err
 	}
+	wait := p.NotaryWait
+	if wait == 0 {
+		wait = DefaultNotaryWait
+	}
+	if wait < time.Minute || wait%time.Minute != 0 {
+		return plan{}, Limits{}, refuse(StepPreflight, "notary wait %v is not a positive whole number of minutes", p.NotaryWait)
+	}
 	cli, err := p.Config.CLI(p.CLI)
 	if err != nil {
 		return plan{}, Limits{}, fmt.Errorf("preflight: %w", err)
 	}
 	if err := cli.ReadyToSign(p.CLI); err != nil {
+		return plan{}, Limits{}, fmt.Errorf("preflight: %w", err)
+	}
+	if err := cli.ReadyToNotarize(p.CLI); err != nil {
 		return plan{}, Limits{}, fmt.Errorf("preflight: %w", err)
 	}
 	exp, err := codesign.ExpectationFor(p.CLI, cli)
@@ -126,6 +153,10 @@ func preflight(p Params) (plan, Limits, error) {
 		repo:      p.Config.Repository,
 		signer:    p.Config.Repository + "/" + p.Config.SignerWorkflow,
 		checksums: cli.Assets.DarwinChecksums,
+		version:   p.Version,
+
+		notaryProfile: cli.NotaryProfile,
+		notaryWait:    wait,
 	}
 	if _, err := config.ExpandName("x-"+config.VersionPlaceholder, p.Version); err != nil {
 		return plan{}, Limits{}, fmt.Errorf("preflight: %w", err)
