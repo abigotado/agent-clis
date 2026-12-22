@@ -57,15 +57,15 @@ func restoreDraft(ctx context.Context, r runner.Runner, gh string, pl plan, res 
 	if err := uploadFiles(ctx, r, gh, pl, res.originals); err != nil {
 		return err
 	}
-	if err := checkIdentity(ctx, r, gh, pl, res.ReleaseID, "after the restore,"); err != nil {
-		return err
-	}
 	rel, err = readRelease(ctx, r, gh, pl, res.ReleaseID, StepRestore)
 	if err != nil {
 		return err
 	}
 	if !rel.Draft {
 		return errPublishedDuringRestore
+	}
+	if err := checkIdentity(ctx, r, gh, pl, res.ReleaseID, "after the restore,"); err != nil {
+		return err
 	}
 	return checkAssetSet(ctx, r, gh, pl, res.limits, StepRestore, rel, res.AssetIDs, res.originals)
 }

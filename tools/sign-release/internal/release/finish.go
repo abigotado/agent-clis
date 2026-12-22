@@ -104,13 +104,27 @@ func Finish(ctx context.Context, r runner.Runner, p Params, res Result, c Consol
 	// used when the automatic restore cannot.
 	// The command carries the owner's token inline, because the active gh
 	// account is not the owner, and the three original files by absolute path.
-	manual := []string{"GH_TOKEN=$(gh auth token --user " + strings.Split(pl.repo, "/")[0] + ") gh release upload " + pl.tag}
+	// The command stops unless the owner's token exists and `gh api user`
+	// prints the owner under it, so an ambient token or login can never
+	// authorize the write; it runs only if every file still has the digest it
+	// was downloaded with.
+	owner := p.Config.Owner()
+	manual := []string{"token=$(gh auth token --hostname " + ghHost + " --user " + owner + ") && [ -n \"$token\" ]",
+		"&& [ \"$(GH_TOKEN=\"$token\" gh api --hostname " + ghHost + " user --jq .login)\" = " + owner + " ]"}
+	var digests, shaChecks []string
 	for _, f := range res.originals {
-		manual = append(manual, "'"+f.path+"'")
+		sum := sha256.Sum256(f.data)
+		digests = append(digests, hex.EncodeToString(sum[:])+"  "+f.name)
+		shaChecks = append(shaChecks, "&& [ \"$(shasum -a 256 '"+f.path+"' | cut -d' ' -f1)\" = "+hex.EncodeToString(sum[:])+" ]")
 	}
-	manual = append(manual, "--clobber --repo "+uploadRepo(pl))
-	restoreSteps := fmt.Sprintf("restore the originals (both darwin archives and %s, as downloaded from the work directory %s) with `%s`, only while the release is still a draft, then run again",
-		pl.checksums, p.WorkDir, strings.Join(manual, " "))
+	manual = append(manual, shaChecks...)
+	upload := "&& GH_TOKEN=\"$token\" gh release upload " + pl.tag
+	for _, f := range res.originals {
+		upload += " '" + f.path + "'"
+	}
+	manual = append(manual, upload+" --clobber --repo "+uploadRepo(pl))
+	restoreSteps := fmt.Sprintf("restore the originals (both darwin archives and %s, as downloaded into the work directory %s; their sha256 are %s) with `%s`, only while exactly one release carries the tag %s and it is the draft release %d, then run again",
+		pl.checksums, p.WorkDir, strings.Join(digests, ", "), strings.Join(manual, " "), pl.tag, res.ReleaseID)
 	// From the start of the upload to the PATCH, a failure may leave the draft
 	// holding signed assets no attestation covers. restore puts the originals
 	// back and proves it; it never touches a release that is no longer a draft.
@@ -131,8 +145,8 @@ func Finish(ctx context.Context, r runner.Runner, p Params, res Result, c Consol
 	// After an identity failure it is not proven which release took the files,
 	// so nothing is restored automatically.
 	restoreUnproven := func(err error) error {
-		return fmt.Errorf("%w; gh uploads to the release it finds for the tag, so it is not proven that release %d took the files: list the releases of %s and, for each draft that carries signed darwin assets (a re-run will refuse it), %s",
-			err, res.ReleaseID, pl.tag, restoreSteps)
+		return fmt.Errorf("%w; gh uploads to the release it finds for the tag, so it is not proven that release %d took the files: list the releases of %s and make the pinned release %d the only one that carries it (gh uploads by tag, so a second release with the tag must be resolved first; never upload while two do); then, if that draft carries signed darwin assets (a re-run will refuse it), %s",
+			err, res.ReleaseID, pl.tag, res.ReleaseID, restoreSteps)
 	}
 	if err := checkIdentity(ctx, r, p.GH, pl, res.ReleaseID, "before the upload,"); err != nil {
 		return Published{}, err

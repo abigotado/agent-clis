@@ -248,7 +248,7 @@ func (r routedRunner) Run(ctx context.Context, argv []string, stdin []byte) ([]b
 	return r.toolRunner.Run(ctx, argv, stdin)
 }
 
-// redactingRunner removes the token from what a gh command printed on stderr,
+// redactingRunner discards a gh answer that carries the token and removes it from stderr,
 // which refusals quote, so a diagnostic that echoes the credential cannot reach
 // the operator's terminal or a log.
 type redactingRunner struct {
@@ -258,6 +258,11 @@ type redactingRunner struct {
 
 func (r redactingRunner) Run(ctx context.Context, argv []string, stdin []byte) ([]byte, []byte, error) {
 	stdout, stderr, err := r.next.Run(ctx, argv, stdin)
+	if bytes.Contains(stdout, []byte(r.token)) {
+		// A response that echoes the credential is never parsed, quoted or
+		// written to the work directory.
+		return nil, nil, errors.New("gh printed the token; the output was discarded")
+	}
 	return stdout, bytes.ReplaceAll(stderr, []byte(r.token), []byte("[redacted]")), err
 }
 

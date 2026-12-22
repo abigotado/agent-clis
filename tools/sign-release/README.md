@@ -281,24 +281,29 @@ draft is restored. Delete it afterwards.
   touches a published release (the error says nothing was restored). It does
   not guess which release took the files after an identity failure.
 
-  If the restore itself fails, the error says so and prints the manual steps;
-  run them, then run the tool again:
+  If the restore itself fails, the error says so and prints the manual command
+  with the real paths and the sha256 of each original; run it, then run the
+  tool again. Its shape is:
 
   ```bash
-  gh release upload youtrack-agent-cli/v0.13.0 \
-    <workdir>/youtrack-agent-cli_0.13.0_darwin_amd64.tar.gz \
-    <workdir>/youtrack-agent-cli_0.13.0_darwin_arm64.tar.gz \
-    <workdir>/checksums-darwin.txt \
-    --clobber --repo github.com/abigotado/agent-clis
+  token=$(gh auth token --hostname github.com --user abigotado) && [ -n "$token" ] \
+    && [ "$(GH_TOKEN="$token" gh api --hostname github.com user --jq .login)" = abigotado ] \
+    && [ "$(shasum -a 256 '<workdir>/<original>' | cut -d' ' -f1)" = <sha256 of that original> ] \
+    && GH_TOKEN="$token" gh release upload youtrack-agent-cli/v0.13.0 \
+      '<workdir>/checksums-darwin.txt' \
+      '<workdir>/youtrack-agent-cli_0.13.0_darwin_amd64.tar.gz' \
+      '<workdir>/youtrack-agent-cli_0.13.0_darwin_arm64.tar.gz' \
+      --clobber --repo github.com/abigotado/agent-clis
   ```
 
-  Run it as the repository owner (`GH_TOKEN=$(gh auth token --user abigotado) gh
-  ...`, inline, no `export`). If the refusal says it is not proven that the
+  The command stops unless the owner's token exists, `gh api user` prints the
+  owner under it and every file still has the digest it was downloaded with.
+  `gh` uploads by tag, so run it only while exactly one release carries the tag
+  and it is the pinned draft. If the refusal says it is not proven that the
   pinned release took the files (a second release with the tag appeared, or the
-  pinned one was replaced), nothing was restored automatically: list the
-  releases of the tag with their IDs and restore the originals on every draft
-  that carries signed assets. `--clobber` deletes an existing asset before it
-  uploads, which is acceptable only on a draft.
+  pinned one was replaced), nothing was restored automatically: resolve the
+  duplicate first, then run the command. `--clobber` deletes an existing asset
+  before it uploads, which is acceptable only on a draft.
 - **The PATCH fails.** The release may or may not be public. Read it before
   anything else: `gh api --hostname github.com repos/abigotado/agent-clis/releases/<id>`.
   If it is still a draft the tool has already restored it (see above); if it is

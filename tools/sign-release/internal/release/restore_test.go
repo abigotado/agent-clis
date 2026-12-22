@@ -2,6 +2,8 @@ package release
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -128,10 +130,24 @@ func TestFinishNamesTheManualRecoveryWhenTheRestoreFails(t *testing.T) {
 					t.Fatalf("error %q lacks the original %s", err, want)
 				}
 			}
-			if want := "`GH_TOKEN=$(gh auth token --user abigotado) gh"; !strings.Contains(err.Error(), want+" release upload "+testTag+" '") {
-				t.Fatalf("error %q lacks the owner-token command %q", err, want)
+			for _, want := range []string{
+				"token=$(gh auth token --hostname github.com --user abigotado) && [ -n \"$token\" ]",
+				"= abigotado ]",
+				"shasum -a 256",
+				"&& GH_TOKEN=\"$token\" gh" + " release upload " + testTag + " '",
+				"exactly one release carries the tag",
+			} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("error %q lacks %q", err, want)
+				}
 			}
-			for _, want := range []string{"automatic restore failed", "no attestation covers", work, p.s.checksum, "--clobber", "re-run will refuse", "release upload " + testTag, "--repo github.com/" + testRepo, "only while the release is still a draft"} {
+			for name, data := range originalFiles(t, p) {
+				sum := sha256.Sum256(data)
+				if want := hex.EncodeToString(sum[:]); !strings.Contains(err.Error(), want) {
+					t.Fatalf("error %q lacks the sha256 of %s", err, name)
+				}
+			}
+			for _, want := range []string{"automatic restore failed", "no attestation covers", work, p.s.checksum, "--clobber", "re-run will refuse", "release upload " + testTag, "--repo github.com/" + testRepo, "and it is the draft release"} {
 				if !strings.Contains(err.Error(), want) {
 					t.Fatalf("error %q lacks %q", err, want)
 				}
