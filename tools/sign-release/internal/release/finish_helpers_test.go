@@ -225,6 +225,10 @@ func (p *pub) intercept(argv []string, stdin []byte) ([]byte, []byte, error, boo
 		return []byte(`{}`), nil, nil, true
 	case len(argv) == 5 && argv[1] == "api" && argv[4] == "repos/"+testRepo+"/releases/"+strconv.Itoa(testRelID):
 		p.relReads++
+		// A read on a spent context fails, as the real runner's would.
+		if err := p.s.ctxs[len(p.s.ctxs)-1].Err(); err != nil {
+			return nil, nil, err, true
+		}
 		switch p.relReadFail[p.relReads] {
 		case "error":
 			return nil, nil, errFake, true

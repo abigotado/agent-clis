@@ -135,10 +135,12 @@ type assetDetail struct {
 	Digest string `json:"digest"`
 }
 
+// releaseDetail is a release read by ID. readRelease guarantees Draft is set,
+// so a missing or null field is never taken for "published".
 type releaseDetail struct {
 	ID        int64         `json:"id"`
 	TagName   string        `json:"tag_name"`
-	Draft     bool          `json:"draft"`
+	Draft     *bool         `json:"draft"`
 	Immutable *bool         `json:"immutable"`
 	Assets    []assetDetail `json:"assets"`
 }
@@ -153,6 +155,9 @@ func readRelease(ctx context.Context, r runner.Runner, gh string, pl plan, id in
 	var rel releaseDetail
 	if err := json.Unmarshal(stdout, &rel); err != nil {
 		return releaseDetail{}, fmt.Errorf("decode release %d: %w", id, err)
+	}
+	if rel.Draft == nil {
+		return releaseDetail{}, fmt.Errorf("decode release %d: the draft field is missing or not a boolean", id)
 	}
 	if rel.ID != id {
 		return releaseDetail{}, refuse(step, "release read answered for id %d, want %d", rel.ID, id)

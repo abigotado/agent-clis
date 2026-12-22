@@ -2,8 +2,6 @@ package release
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -125,30 +123,18 @@ func TestFinishNamesTheManualRecoveryWhenTheRestoreFails(t *testing.T) {
 			if err == nil {
 				t.Fatal("Finish() error = nil")
 			}
-			work := p.s.params.WorkDir
-			for _, name := range []string{p.s.checksum, p.s.darwin[0], p.s.darwin[1]} {
-				if want := filepath.Join(work, name) + " (sha256 "; !strings.Contains(err.Error(), want) {
-					t.Fatalf("error %q lacks the original %s", err, want)
-				}
-			}
-			for name, data := range originalFiles(t, p) {
-				sum := sha256.Sum256(data)
-				if want := hex.EncodeToString(sum[:]); !strings.Contains(err.Error(), want) {
-					t.Fatalf("error %q lacks the sha256 of %s", err, name)
-				}
-			}
-			for _, want := range []string{"automatic restore failed", "no attestation covers", "pinned draft release 4242", testTag, "Failure and recovery", "tools/sign-release/README.md", "exactly one draft carries the tag"} {
+			for _, want := range []string{"automatic restore failed", "no attestation covers", "release 4242", testTag, "Failure and recovery", "tools/sign-release/README.md", "delete the draft in the GitHub UI", "re-run the release workflow run", "do not upload"} {
 				if !strings.Contains(err.Error(), want) {
 					t.Fatalf("error %q lacks %q", err, want)
 				}
 			}
-			// No printed command may embed or fetch a token.
-			at := strings.Index(err.Error(), "restore the originals on the pinned")
+			// The recovery names no command and uploads nothing.
+			at := strings.Index(err.Error(), "recover by hand without uploading anything")
 			if at < 0 {
 				t.Fatalf("error %q lacks the manual recovery text", err)
 			}
 			manual := err.Error()[at:]
-			for _, banned := range []string{"GH_TOKEN", "auth token", "token=", "--clobber", "release upload", "shasum", "api --hostname"} {
+			for _, banned := range []string{"GH_TOKEN", "auth token", "token=", "--clobber", "release upload", "shasum", "api --hostname", "exactly one draft"} {
 				if strings.Contains(manual, banned) {
 					t.Fatalf("error %q holds %q: the manual text must print no command", err, banned)
 				}
@@ -325,8 +311,43 @@ func TestFinishReadsTheReleaseEvenWhenTheRestoreUploadUsedItsTime(t *testing.T) 
 		if err == nil || !strings.Contains(err.Error(), "release state unknown") {
 			t.Fatalf("Finish() error = %v, want release state unknown", err)
 		}
-		if strings.Contains(err.Error(), "automatic restore failed") || strings.Contains(err.Error(), "restore the originals on the pinned") {
+		if strings.Contains(err.Error(), "automatic restore failed") || strings.Contains(err.Error(), "recover by hand without uploading anything") {
 			t.Fatalf("error %q offers manual recovery for an unknown state", err)
 		}
 	})
+}
+
+// TestFinishTreatsAnIncompleteReleaseReadAsUnknown shows a release read whose
+// draft field is missing, null or not a boolean never reads as "published":
+// after the restore upload it is an unknown state, with no claim that the
+// release went public and no manual upload offered.
+func TestFinishTreatsAnIncompleteReleaseReadAsUnknown(t *testing.T) {
+	tests := []struct {
+		name  string
+		tweak func(rel map[string]any)
+	}{
+		{name: "draft missing", tweak: func(rel map[string]any) { delete(rel, "draft") }},
+		{name: "draft null", tweak: func(rel map[string]any) { rel["draft"] = nil }},
+		{name: "draft a string", tweak: func(rel map[string]any) { rel["draft"] = "false" }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := newPub(t)
+			p.moveTagAtRead = 2
+			p.tweak = func(n int, rel map[string]any) {
+				if n == 3 {
+					tt.tweak(rel)
+				}
+			}
+			_, err := p.finish(goodAnswers)
+			if err == nil || !strings.Contains(err.Error(), "release state unknown") {
+				t.Fatalf("Finish() error = %v, want release state unknown", err)
+			}
+			for _, bad := range []string{"became public", "automatic restore failed", "no longer a draft"} {
+				if strings.Contains(err.Error(), bad) {
+					t.Fatalf("error %q claims %q for an incomplete read", err, bad)
+				}
+			}
+		})
+	}
 }

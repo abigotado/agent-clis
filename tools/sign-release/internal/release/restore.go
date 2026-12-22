@@ -49,7 +49,7 @@ func restoreDraft(ctx context.Context, r runner.Runner, gh string, pl plan, res 
 	if err != nil {
 		return err
 	}
-	if !rel.Draft {
+	if !*rel.Draft {
 		return errPublished
 	}
 	// gh uploads with no draft-only precondition, so the restore runs only while
@@ -74,7 +74,7 @@ func restoreDraft(ctx context.Context, r runner.Runner, gh string, pl plan, res 
 	if err != nil {
 		return fmt.Errorf("%w: %w", errStateUnknown, err)
 	}
-	if !rel.Draft {
+	if !*rel.Draft {
 		return errPublishedDuringRestore
 	}
 	if uploadErr != nil {

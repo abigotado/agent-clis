@@ -252,8 +252,7 @@ this, and `ls -led <dir>` shows a directory's own ACL.
 
 Keep it until the release is published and re-read successfully. After a
 failure that left the draft changed it holds the originals the tool restores
-from (and the ones the manual recovery below needs), so keep it until the
-draft is restored. Delete it afterwards.
+from, so keep it until the draft is restored. Delete it afterwards.
 
 ## Failure and recovery
 
@@ -281,54 +280,33 @@ draft is restored. Delete it afterwards.
   touches a published release (the error says nothing was restored). It does
   not guess which release took the files after an identity failure.
 
-  If the restore itself fails, the error says so and prints the pinned release
-  ID, its tag, the absolute path and sha256 of each of the three originals and
-  a pointer to this section. It prints no command, so no credential is ever in
-  the text. If the error says "release state unknown", the restore upload ran
-  but the release could not be read afterwards: read it first (step 1) and do
-  nothing else until you know whether it is still a draft.
+  If the restore itself fails, the error says so and names the pinned release
+  ID and its tag. The tool prints no command and you upload nothing by hand:
 
-  Recover by hand, only while the pinned release is still a draft. Run every
-  `gh` command below as the repository owner by giving that one command the
-  owner's token in `GH_TOKEN` (for example `GH_TOKEN=$(gh auth token --hostname
-  github.com --user <owner>) gh ...`), never exported and never left in your
-  shell; the active gh account is not the owner. Before the first write, check
-  that `gh api user --jq .login` prints the owner under that same token.
+  - **The release is still a draft.** Delete the draft in the GitHub UI,
+    re-run the release workflow run for the tag in GitHub Actions ("Re-run all
+    jobs"; the tag still exists, and the workflow's "Create the draft" job
+    refuses only while a release for the tag exists, so once the old draft is
+    gone CI builds a clean draft again), then run the tool again.
+  - **The release is public, or its state is unknown** (the error says
+    "release state unknown", or that it became public or is no longer a
+    draft). Stop. Inspect it in the GitHub UI and upload nothing: published
+    assets cannot be changed. If it is public, cut the next patch version.
 
-  1. Read the pinned release by ID and confirm it is a draft:
-     `gh api --hostname github.com repos/<owner>/<repo>/releases/<id>`. If it
-     is published, stop: published assets cannot be changed; cut the next
-     patch version.
-  2. List the releases of the tag from the error and make sure exactly one
-     draft carries it and that it is the pinned release. `gh release upload`
-     finds its target by tag, so resolve any second release with the tag first
-     (this is also what the "not proven that the pinned release took the
-     files" refusal asks for).
-  3. Check that each of the three originals in the work directory still has
-     the sha256 the error printed (`shasum -a 256 <file>`). If one differs,
-     download the asset again from a release you trust before uploading.
-  4. Upload the three originals (both darwin archives and
-     `checksums-darwin.txt`, from the top of the work directory, not `signed/`)
-     with `gh release upload <tag from the error> <files> --clobber --repo
-     github.com/<owner>/<repo>`. `--clobber` deletes an existing asset before
-     it uploads, which is acceptable only on a draft.
-  5. Read the release by ID again, confirm it is still a draft and that each
-     darwin asset's `digest` equals the sha256 of its original, then run the
-     tool again.
-
-  **Accepted limit (operator-accepted).** `gh release upload` resolves its
-  target by tag and has no way to name a release ID, so a draft swapped in
-  under the tag between the tool's ID check and the upload could receive the
-  originals (the tool, and step 2 above, check the ID before the write and
-  read it back after, which detects the swap only after the fact). The
-  operator accepted this: only the repository owner and CI can create releases
-  here. The same applies to the signed upload itself.
+  **Accepted limit (operator-accepted).** The tool's own signed upload and its
+  automatic restore both use `gh release upload`, which resolves its target by
+  tag and has no way to name a release ID. A draft swapped in under the tag
+  between the tool's ID check and the upload could receive the files; the tool
+  checks the ID before the write and reads it back after, which detects the
+  swap only after the fact. The operator accepted this: only the repository
+  owner and CI can create releases here.
 - **The PATCH fails.** The release may or may not be public. Read it before
-  anything else: `gh api --hostname github.com repos/abigotado/agent-clis/releases/<id>`.
-  If it is still a draft the tool has already restored it (see above); if it is
+  anything else, in the GitHub UI.
+  If it is still a draft, rely on the tool's own result (the error says whether
+  the restore was verified) and otherwise use the draft recovery above; if it is
   published, do not touch it. Never repeat the PATCH blindly.
 - **The read after the publish fails.** The release is probably public.
-  Read release `<id>` with `gh` before doing anything else.
+  Inspect release `<id>` in the GitHub UI before doing anything else.
 - **A check after the publish fails.** The release is public and immutable, and
   its assets cannot be changed. Cut the next patch version and never
   re-upload.
