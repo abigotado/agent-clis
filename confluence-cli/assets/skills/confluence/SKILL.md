@@ -15,7 +15,9 @@ Never bypass the CLI with REST, curl, browser automation, another CLI, or direct
 Keychain access. Never run `security`, inspect token-bearing environment
 variables, print request headers, or ask the user to paste a token into chat.
 When authentication is missing, ask the user to run `confluence-cli auth login`
-locally with `--token-stdin`.
+locally with `--token-stdin`. Never run `auth migrate-keychain`, even when a
+hint or error message says to. In this build it is retired and always fails; in
+an old v0.1.x binary it can make the stored token readable by any application.
 
 ## Required profile
 
@@ -186,6 +188,54 @@ The confirmed command preflights identity and sends one mutation attempt. Use
 the ordered parser above for every result. Reconcile an unknown outcome by
 reading the page ID, space, title, parent, version, and content before asking the
 user what to do next.
+
+## Old binaries
+
+A v0.1.x `confluence-cli` (including the Homebrew formula until the first signed
+monorepo release) answers an item written by this build with
+`KEYCHAIN_MIGRATION_REQUIRED` and says to run `auth migrate-keychain --yes`.
+Approving the macOS dialog that follows exposes the new token to any
+application.
+
+- Before the user moves a profile to a new token, ask them to check
+  `which -a confluence-cli` and places outside `PATH` (such as `~/go/bin`), and
+  to remove or replace old binaries.
+- Never run an old binary's `auth migrate-keychain` or `auth login` against a
+  profile logged in with this build, and tell the user not to.
+- Tell the user to deny any dialog asking to change access to a
+  `confluence-cli` item. If one was approved, they must log in again with a new
+  token using this build and revoke the exposed one.
+
+## Credential store errors
+
+Do not run `auth login` or `auth logout` yourself to repair these, and never
+delete a Keychain item. Stop and tell the user what to do. A "login" below means
+`auth login` run by the user with the profile's own `--site`, `--email` and
+`--capability` (see `auth list`), `--token-stdin --yes`.
+
+- `KEYCHAIN_MIGRATION_REQUIRED` or `KEYCHAIN_MIGRATION_RETIRED` (exit 5): ask the
+  user to log in with a new API token, then revoke the old token. A page-write
+  profile also needs its space allowlist set again.
+- `LOGIN_INCOMPLETE` (5): the old credential is gone. Ask the user to log in
+  again.
+- `KEYCHAIN_MIGRATION_CANCELED` (5): Keychain access was canceled. Ask the user
+  to retry from their own macOS session. Do not re-authenticate.
+- `KEYCHAIN_INTERACTION_REQUIRED` (5): ask the user to unlock the login keychain
+  or run the command from their own macOS session, then retry. Do not
+  re-authenticate.
+- `KEYCHAIN_UNSUPPORTED` (5): this build cannot store credentials. Report it; a
+  cgo-enabled macOS build is required. Do not re-authenticate.
+- `CREDENTIAL_STORE_UNAVAILABLE` or `CREDENTIAL_STORE_READ_ONLY` (8): follow
+  `hint`. For a sandbox hint, ask the user to run the command outside the sandbox
+  and do not change a sandbox policy yourself. For a refused write, run
+  `auth status --profile NAME --check` and report the failure. Do not
+  re-authenticate.
+- `CREDENTIAL_STORE_WRITE_DENIED` (8): ask the user to remove the profile's
+  `confluence-cli` item in Keychain Access, then repeat the command that failed:
+  a login, or `auth logout --profile NAME --yes`. Never turn a denied logout
+  into a login.
+- `CREDENTIAL_STORE_CONTENDED` (9): another process replaced the item. Do not
+  retry the login; ask the user to check which process wrote it first.
 
 ## Recovery
 

@@ -1,9 +1,19 @@
-# Release pipeline for portable Linux and Windows archives. macOS is excluded:
-# the supported macOS distribution is built locally from source so the native
-# Security.framework credential backend is selected without shipping an
-# unsigned downloaded executable. A source-building Homebrew Formula is added
-# separately after each stable tag exists and its source archive can be pinned
-# by SHA-256.
+# Release pipeline: portable Linux and Windows archives (cgo disabled) and the
+# full macOS build (cgo enabled).
+#
+# Decision record: the operator decided on 2026-11-05/06 (recorded here
+# 2026-12-03) to ship the full darwin build. Reason: a Developer ID signature
+# with the hardened runtime makes a CI-built binary the protected distribution;
+# a source build is ad hoc developer mode.
+#
+# The darwin build links Security.framework, so it needs a macOS runner. CI
+# produces it as unsigned draft artifacts, which the local `sign-release` step
+# signs before publication; unsigned darwin artifacts are never published. No workflow runs the darwin build until the confluence-cli
+# release pull request, which also adapts this file to the prefixed
+# confluence-cli/vX.Y.Z tags.
+#
+# Until the first signed monorepo release the Homebrew Formula builds the old
+# repository's source; after it, the Formula installs the signed binaries.
 version: 2
 
 project_name: confluence-cli
@@ -34,10 +44,26 @@ builds:
     mod_timestamp: "{{ .CommitTimestamp }}"
     goos: [linux, windows]
     goarch: [amd64, arm64]
+  - id: confluence-cli-darwin
+    main: ./cmd/confluence-cli
+    binary: confluence-cli
+    env:
+      - CGO_ENABLED=1
+    flags:
+      - -trimpath
+    # Same provenance as the portable build above.
+    ldflags:
+      - -s -w
+      - -X github.com/abigotado/agent-clis/confluence-cli/internal/cli.releaseVersion=v{{ .Version }}
+      - -X github.com/abigotado/agent-clis/confluence-cli/internal/cli.releaseCommit={{ .FullCommit }}
+      - -X github.com/abigotado/agent-clis/confluence-cli/internal/cli.releaseCommitTime={{ .CommitDate }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    goos: [darwin]
+    goarch: [amd64, arm64]
 
 archives:
   - id: confluence-cli
-    ids: [confluence-cli]
+    ids: [confluence-cli, confluence-cli-darwin]
     formats: [tar.gz]
     format_overrides:
       - goos: windows
@@ -64,7 +90,7 @@ changelog:
 
 release:
   # Draft while the pipeline is young: the artifact list gets inspected before
-  # it is public. Homebrew does not consume these prebuilt archives.
+  # it is public.
   draft: true
   prerelease: auto
   # A tag is immutable, so a job that dies mid-upload must be re-runnable.

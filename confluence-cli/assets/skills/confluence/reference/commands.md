@@ -146,7 +146,7 @@ No flags of its own.
 
 ### `confluence-cli auth migrate-keychain`
 
-Make one existing Keychain entry stable across CLI rebuilds
+Retired: refuse and point to a new login
 
 No flags of its own.
 
