@@ -673,3 +673,97 @@ func TestFinishRequiresTheCDHashOfEachSignedBinary(t *testing.T) {
 		})
 	}
 }
+
+// TestNotaryReadCallsAreBounded pins the deadline of the two notarytool calls
+// that do not wait for Apple's verdict: a stalled history or log call is a
+// refusal once its limit passes, a parent cancel stays a cancellation, and the
+// production run gives each call notaryCallTimeout.
+func TestNotaryReadCallsAreBounded(t *testing.T) {
+	waitStop := func(t *testing.T, ctx context.Context) {
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Minute):
+			t.Error("notarytool was never stopped")
+		}
+	}
+	calls := []struct {
+		name string
+		call func(ctx context.Context, r runner.Runner, pl plan, limit time.Duration) error
+		step Step
+		stop string
+	}{
+		{"history", func(ctx context.Context, r runner.Runner, pl plan, limit time.Duration) error {
+			return notaryHistory(ctx, r, pl, limit)
+		}, StepPreflight, "did not finish within 1ms"},
+		{"log", func(ctx context.Context, r runner.Runner, pl plan, limit time.Duration) error {
+			return checkNotaryLog(ctx, r, pl, testSubmissionID, testNotaryZip, strings.Repeat("0", 64), [2]string{}, limit)
+		}, StepNotarize, "did not finish within 1ms"},
+	}
+	for _, c := range calls {
+		tests := []struct {
+			name  string
+			limit time.Duration
+			run   func(t *testing.T, ctx context.Context, cancelParent func()) ([]byte, []byte, error)
+			check func(*testing.T, error)
+		}{
+			{"a hanging call is refused at its limit", time.Millisecond,
+				func(t *testing.T, ctx context.Context, _ func()) ([]byte, []byte, error) {
+					waitStop(t, ctx)
+					return nil, nil, errors.New("signal: killed")
+				},
+				func(t *testing.T, err error) { wantRefusal(t, err, c.step, c.stop) }},
+			{"an answer after the limit is still refused", time.Millisecond,
+				func(t *testing.T, ctx context.Context, _ func()) ([]byte, []byte, error) {
+					waitStop(t, ctx)
+					return []byte(`{"history":[]}`), nil, nil
+				},
+				func(t *testing.T, err error) { wantRefusal(t, err, c.step, c.stop) }},
+			{"a parent cancel is a cancellation", time.Hour,
+				func(t *testing.T, ctx context.Context, cancelParent func()) ([]byte, []byte, error) {
+					cancelParent()
+					waitStop(t, ctx)
+					return nil, nil, errors.New("signal: killed")
+				},
+				func(t *testing.T, err error) { wantPlainError(t, err, context.Canceled, "notarytool "+c.name) }},
+		}
+		for _, tc := range tests {
+			t.Run(c.name+"/"+tc.name, func(t *testing.T) {
+				s := newScenario(t)
+				pl, _, err := preflight(s.params)
+				if err != nil {
+					t.Fatalf("preflight() error = %v", err)
+				}
+				parent, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				runs := 0
+				r := runFunc(func(ctx context.Context, _ []string, _ []byte) ([]byte, []byte, error) {
+					runs++
+					return tc.run(t, ctx, cancel)
+				})
+				tc.check(t, c.call(parent, r, pl, tc.limit))
+				if runs != 1 {
+					t.Fatalf("notarytool ran %d times, want 1", runs)
+				}
+			})
+		}
+	}
+
+	t.Run("the run gives history and log notaryCallTimeout", func(t *testing.T) {
+		p := newPub(t)
+		if _, err := p.finish(goodAnswers); err != nil {
+			t.Fatalf("Finish() error = %v", err)
+		}
+		for _, sub := range []string{"history", "log"} {
+			at := slices.IndexFunc(p.s.calls, func(c []string) bool { return isNotary(c, sub) })
+			if at < 0 {
+				t.Fatalf("no notarytool %s ran", sub)
+			}
+			// A hang guard, not a timing assertion: the deadline lies within
+			// notaryCallTimeout of now and is set at all.
+			deadline, ok := p.s.ctxs[at].Deadline()
+			if !ok || deadline.After(time.Now().Add(notaryCallTimeout)) {
+				t.Fatalf("notarytool %s deadline = %v (set %v), want one within %v", sub, deadline, ok, notaryCallTimeout)
+			}
+		}
+	})
+}

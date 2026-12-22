@@ -32,6 +32,11 @@ const XcrunPath = "/usr/bin/xcrun"
 // waits before it stops notarytool itself.
 const notaryGrace = 5 * time.Minute
 
+// notaryCallTimeout bounds each notarytool call that does not wait for Apple's
+// verdict (history and log): a stalled call stops the run instead of holding
+// the release lock until the operator interrupts it.
+const notaryCallTimeout = 5 * time.Minute
+
 // notaryAccepted is the one submission status that passes.
 const notaryAccepted = "Accepted"
 
@@ -83,14 +88,20 @@ type notaryHistoryJSON struct {
 
 // notaryHistory runs the preflight history call. A non-zero exit or an answer
 // that is not a JSON object with a history array refuses: the keychain profile
-// is missing or Apple does not accept its credentials.
-func notaryHistory(ctx context.Context, r runner.Runner, pl plan) error {
+// is missing or Apple does not accept its credentials. limit bounds the call;
+// running out of it refuses.
+func notaryHistory(ctx context.Context, r runner.Runner, pl plan, limit time.Duration) error {
 	create := fmt.Sprintf("create the profile with `xcrun notarytool store-credentials %s` and run again", pl.notaryProfile)
-	stdout, stderr, err := r.Run(ctx, notaryHistoryArgv(pl), nil)
+	child, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	stdout, stderr, err := r.Run(child, notaryHistoryArgv(pl), nil)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("notarytool history: %w", ctxErr)
+	}
+	if errors.Is(child.Err(), context.DeadlineExceeded) {
+		return refuse(StepPreflight, "`xcrun notarytool history --keychain-profile %s` did not finish within %v", pl.notaryProfile, limit)
+	}
 	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return fmt.Errorf("notarytool history: %w", ctxErr)
-		}
 		var exit *runner.ExitError
 		if errors.As(err, &exit) {
 			return refuse(StepPreflight, "`xcrun notarytool history --keychain-profile %s` failed (%v), stderr %s; if the keychain profile is missing, %s",
@@ -187,7 +198,7 @@ func notarize(ctx context.Context, r runner.Runner, workDir string, pl plan, sig
 	if err != nil {
 		return "", err
 	}
-	if err := checkNotaryLog(ctx, r, pl, id, zipName, hex.EncodeToString(sum[:]), cdhashes); err != nil {
+	if err := checkNotaryLog(ctx, r, pl, id, zipName, hex.EncodeToString(sum[:]), cdhashes, notaryCallTimeout); err != nil {
 		return "", err
 	}
 	return id, nil
@@ -271,14 +282,20 @@ type notaryTicketJSON struct {
 // describe exactly what was submitted: the same job, Accepted, the sha256 of
 // the zip, no issue of any severity, and one ticket per architecture whose path
 // is the binary in the zip and whose cdhash is the one codesign reported.
-// Unknown members are ignored; the members read here are required.
-func checkNotaryLog(ctx context.Context, r runner.Runner, pl plan, id, zipName, zipSHA256 string, cdhashes [2]string) error {
+// Unknown members are ignored; the members read here are required. limit
+// bounds the call; running out of it refuses.
+func checkNotaryLog(ctx context.Context, r runner.Runner, pl plan, id, zipName, zipSHA256 string, cdhashes [2]string, limit time.Duration) error {
 	logCmd := notaryLogCommand(pl, id)
-	stdout, stderr, err := r.Run(ctx, notaryLogArgv(pl, id), nil)
+	child, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	stdout, stderr, err := r.Run(child, notaryLogArgv(pl, id), nil)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("notarytool log for submission %s: %w; read it with %s", id, ctxErr, logCmd)
+	}
+	if errors.Is(child.Err(), context.DeadlineExceeded) {
+		return refuse(StepNotarize, "notarytool log for submission %s did not finish within %v; read it with %s", id, limit, logCmd)
+	}
 	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return fmt.Errorf("notarytool log for submission %s: %w; read it with %s", id, ctxErr, logCmd)
-		}
 		var exit *runner.ExitError
 		if errors.As(err, &exit) {
 			return refuse(StepNotarize, "notarytool log for submission %s failed (%v), stderr %s; read it with %s", id, err, snippet(stderr), logCmd)

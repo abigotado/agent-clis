@@ -62,7 +62,7 @@ func Run(ctx context.Context, r runner.Runner, p Params) (Result, error) {
 	}
 	// A missing or broken notarytool keychain profile stops the run before any
 	// download, Keychain prompt or signature.
-	if err := notaryHistory(ctx, r, pl); err != nil {
+	if err := notaryHistory(ctx, r, pl, notaryCallTimeout); err != nil {
 		return Result{}, err
 	}
 	rel, err := resolve(ctx, r, p.GH, pl)
