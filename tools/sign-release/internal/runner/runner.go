@@ -1,6 +1,6 @@
 // Package runner is the one seam through which sign-release starts external
 // programs. Every command is an argv slice with no shell, so tests substitute a
-// recording fake and no test ever runs gh or codesign.
+// recording fake and no test ever runs gh, codesign or xcrun.
 package runner
 
 import (

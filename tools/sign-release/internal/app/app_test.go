@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/abigotado/agent-clis/tools/sign-release/internal/config"
 	"github.com/abigotado/agent-clis/tools/sign-release/internal/release"
 	"github.com/abigotado/agent-clis/tools/sign-release/internal/runner"
 )
@@ -23,10 +26,17 @@ const (
 type recorder struct {
 	calls [][]string
 	err   error
+	// reply, when set, answers a call instead of err: it lets a test script a
+	// few commands and stop the run at the first one it does not know.
+	reply func(argv []string) ([]byte, error)
 }
 
 func (r *recorder) Run(_ context.Context, argv []string, _ []byte) ([]byte, []byte, error) {
 	r.calls = append(r.calls, slices.Clone(argv))
+	if r.reply != nil {
+		stdout, err := r.reply(argv)
+		return stdout, nil, err
+	}
 	return nil, nil, r.err
 }
 
@@ -67,6 +77,18 @@ func shippedConfig(t *testing.T, withCert bool) []byte {
 		t.Fatal("config.json has no cert_sha1 line")
 	}
 	return certLine.ReplaceAll(data, []byte(`"cert_sha1": "`+cert+`"`))
+}
+
+// withNotaryProfile is the shipped configuration with notary_profile set to
+// profile, failing the test if the shipped line is not there to replace.
+func withNotaryProfile(t *testing.T, profile string) []byte {
+	t.Helper()
+	data := shippedConfig(t, true)
+	line := regexp.MustCompile(`"notary_profile": "[^"]*"`)
+	if !line.Match(data) {
+		t.Fatal("config.json has no notary_profile line")
+	}
+	return line.ReplaceAll(data, []byte(`"notary_profile": "`+profile+`"`))
 }
 
 func newHarness(t *testing.T, args ...string) *harness {
@@ -167,6 +189,140 @@ func TestMainBuildsTheRunnerFromMinimalEnv(t *testing.T) {
 	}
 }
 
+// TestMainKeepsCredentialVariablesOutOfEveryCommand sets every credential-like
+// variable of gh and notarytool in the parent environment to one sentinel and
+// drives the run through gh's login check and the notarytool history preflight
+// (the fake runner then fails the first call after them: the release lookup).
+// It shows the sentinel reaches no runner environment, no argv, stderr or file
+// of the work directory, and that every xcrun command names the keychain
+// profile and no other credential.
+func TestMainKeepsCredentialVariablesOutOfEveryCommand(t *testing.T) {
+	const leak = "SENTINEL_5f1c9a_NOT_FOR_ANY_COMMAND"
+	names := []string{"GH_TOKEN", "GITHUB_TOKEN", "NOTARYTOOL_PASSWORD", "APPLE_ID_PASSWORD", "AC_PASSWORD", "APP_STORE_CONNECT_API_KEY", "DEVELOPER_DIR"}
+
+	h := newHarness(t, "youtrack-agent-cli", "0.13.0")
+	h.environ = []string{"PATH=/usr/bin", "LANG=en_US.UTF-8"}
+	for _, name := range names {
+		h.environ = append(h.environ, name+"="+leak)
+	}
+	h.rec.reply = func(argv []string) ([]byte, error) {
+		switch {
+		case slices.Contains(argv, "auth"):
+			return nil, nil
+		case slices.Contains(argv, "notarytool") && slices.Contains(argv, "history"):
+			return []byte(`{"history":[]}`), nil
+		}
+		return nil, errors.New("stop here")
+	}
+	var workDir string
+	h.deps.MkWorkDir = func() (string, error) {
+		h.workdirs++
+		dir, err := os.MkdirTemp(t.TempDir(), "work")
+		workDir = dir
+		return dir, err
+	}
+
+	cfg, err := config.Parse(h.deps.ConfigJSON)
+	if err != nil {
+		t.Fatalf("config.Parse() error = %v", err)
+	}
+	cli, err := cfg.CLI("youtrack-agent-cli")
+	if err != nil {
+		t.Fatalf("CLI() error = %v", err)
+	}
+	profile := cli.NotaryProfile
+	if profile == "" {
+		t.Fatal("the shipped config names no notary_profile")
+	}
+
+	if code := h.run(); code != ExitFailure {
+		t.Fatalf("Main() = %d, want %d (the fake runner stops the run at the release lookup)", code, ExitFailure)
+	}
+
+	// How far the run got: gh login, notarytool history, then the first call
+	// of the release lookup that the fake refuses.
+	if len(h.rec.calls) != 3 {
+		t.Fatalf("commands = %q, want gh auth status, notarytool history and one release lookup", h.rec.calls)
+	}
+	wantHistory := []string{"/usr/bin/xcrun", "notarytool", "history", "--keychain-profile", profile, "--output-format", "json"}
+	if !slices.Equal(h.rec.calls[1], wantHistory) {
+		t.Fatalf("second command = %q, want %q", h.rec.calls[1], wantHistory)
+	}
+
+	for _, kv := range h.gotEnv {
+		for _, name := range names {
+			if strings.HasPrefix(kv, name+"=") {
+				t.Errorf("runner env holds %s", name)
+			}
+		}
+		if strings.Contains(kv, leak) {
+			t.Errorf("runner env holds the sentinel: %q", kv)
+		}
+	}
+	for _, argv := range h.rec.calls {
+		for _, arg := range argv {
+			if strings.Contains(arg, leak) {
+				t.Errorf("argv %q holds the sentinel", argv)
+			}
+		}
+	}
+	if strings.Contains(h.out.String(), leak) {
+		t.Errorf("stderr holds the sentinel: %q", h.out.String())
+	}
+	err = filepath.WalkDir(workDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if strings.Contains(path, leak) {
+			t.Errorf("work directory path %q holds the sentinel", path)
+		}
+		if d.IsDir() {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if bytes.Contains(data, []byte(leak)) {
+			t.Errorf("work directory file %q holds the sentinel", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk the work directory %q: %v", workDir, err)
+	}
+
+	// Credential flags notarytool offers besides the keychain profile.
+	banned := []string{"--key", "--key-id", "--issuer", "--apple-id", "--password", "--team-id", "--keychain"}
+	xcrunCalls := 0
+	for _, argv := range h.rec.calls {
+		if argv[0] != release.XcrunPath {
+			continue
+		}
+		xcrunCalls++
+		if argv[1] != "notarytool" {
+			t.Errorf("xcrun command %q does not start notarytool", argv)
+		}
+		var profiles []string
+		for i, arg := range argv {
+			if arg == "--keychain-profile" && i+1 < len(argv) {
+				profiles = append(profiles, argv[i+1])
+			}
+			for _, flag := range banned {
+				if arg == flag || strings.HasPrefix(arg, flag+"=") {
+					t.Errorf("xcrun command %q carries %s", argv, flag)
+				}
+			}
+		}
+		if !slices.Equal(profiles, []string{profile}) {
+			t.Errorf("xcrun command %q names the keychain profiles %q, want exactly %q", argv, profiles, profile)
+		}
+	}
+	if xcrunCalls == 0 {
+		t.Fatal("no xcrun command ran, so the credential flags were not checked")
+	}
+}
+
 func TestMainSaysWhichConfigVariablesAreIgnored(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -251,10 +407,10 @@ func TestMainLocksBeforeAnyGHCall(t *testing.T) {
 	})
 }
 
-func TestMainBuildsTheRunnerForGHAndCodesignOnly(t *testing.T) {
+func TestMainBuildsTheRunnerForGHCodesignAndXcrunOnly(t *testing.T) {
 	h := newHarness(t, "youtrack-agent-cli", "0.13.0")
 	h.run()
-	if want := []string{testGH, "/usr/bin/codesign"}; !slices.Equal(h.gotPrograms, want) {
+	if want := []string{testGH, "/usr/bin/codesign", "/usr/bin/xcrun"}; !slices.Equal(h.gotPrograms, want) {
 		t.Fatalf("programs = %q, want %q", h.gotPrograms, want)
 	}
 	if h.gotMax < release.DefaultLimits().MaxArchive {
@@ -288,6 +444,12 @@ func TestMainRefusesBeforeAnyCommand(t *testing.T) {
 		{"certificate hash malformed", []string{"youtrack-agent-cli", "0.13.0"}, func(t *testing.T) []byte {
 			return bytes.Replace(shippedConfig(t, false), []byte(`"cert_sha1": ""`), []byte(`"cert_sha1": "xyz"`), 1)
 		}, "cert_sha1"},
+		{"notary profile empty", []string{"youtrack-agent-cli", "0.13.0"}, func(t *testing.T) []byte { return withNotaryProfile(t, "") }, "xcrun notarytool store-credentials"},
+		{"notary profile malformed: leading hyphen", []string{"youtrack-agent-cli", "0.13.0"}, func(t *testing.T) []byte { return withNotaryProfile(t, "-x") }, "notary_profile"},
+		{"notary profile malformed: space", []string{"youtrack-agent-cli", "0.13.0"}, func(t *testing.T) []byte { return withNotaryProfile(t, "my profile") }, "notary_profile"},
+		{"notary profile removed from the file", []string{"youtrack-agent-cli", "0.13.0"}, func(t *testing.T) []byte {
+			return bytes.Replace(shippedConfig(t, true), []byte(`"notary_profile": "agent-clis-notary",`), nil, 1)
+		}, "xcrun notarytool store-credentials"},
 		{"unknown CLI", []string{"other-cli", "0.13.0"}, func(t *testing.T) []byte { return shippedConfig(t, true) }, "no CLI named"},
 		{"config is not JSON", []string{"youtrack-agent-cli", "0.13.0"}, func(*testing.T) []byte { return []byte("{") }, "config"},
 		{"config has an unknown field", []string{"youtrack-agent-cli", "0.13.0"}, func(t *testing.T) []byte {

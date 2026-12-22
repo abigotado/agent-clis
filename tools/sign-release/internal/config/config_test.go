@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -17,6 +18,7 @@ const validConfig = `{
       "identifier": "dev.abigotado.youtrack-agent-cli",
       "team": "5XCS9FFW5Z",
       "cert_sha1": "",
+      "notary_profile": "agent-clis-notary",
       "formula": "youtrack-agent-cli",
       "tag_prefix": "youtrack-agent-cli/v",
       "assets": {
@@ -71,6 +73,12 @@ func TestParseAcceptsTheShippedConfig(t *testing.T) {
 			t.Errorf("a supplied cert_sha1 must be ready to sign: %v", err)
 		}
 	}
+	if err := cli.ReadyToNotarize("youtrack-agent-cli"); err != nil {
+		t.Errorf("the shipped config must be ready to notarize: %v", err)
+	}
+	if cli.NotaryProfile != "agent-clis-notary" {
+		t.Errorf("notary_profile = %q, want the profile the operator documentation names", cli.NotaryProfile)
+	}
 }
 
 func TestParseValid(t *testing.T) {
@@ -121,6 +129,9 @@ func TestParseRefusals(t *testing.T) {
 		{name: "key differing only in case: top level", input: mutate(t, `"repository"`, `"Repository"`)},
 		{name: "key differing only in case: assets", input: mutate(t, `"darwin_checksums"`, `"Darwin_Checksums"`)},
 		{name: "key differing only in case: nested archive", input: mutate(t, `"arm64": "youtrack-agent-cli_{version}_linux_arm64.tar.gz"`, `"ARM64": "youtrack-agent-cli_{version}_linux_arm64.tar.gz"`)},
+		{name: "key differing only in case: Notary_Profile", input: mutate(t, `"notary_profile"`, `"Notary_Profile"`)},
+		{name: "duplicate notary_profile", input: mutate(t, `"notary_profile": "agent-clis-notary",`, `"notary_profile": "agent-clis-notary", "notary_profile": "other",`)},
+		{name: "notary_profile of the wrong type", input: mutate(t, `"notary_profile": "agent-clis-notary"`, `"notary_profile": 5`)},
 		{name: "case variant beside the exact key", input: mutate(t, `"team": "5XCS9FFW5Z",`, `"team": "5XCS9FFW5Z", "Team": "AAAAAAAAAA",`)},
 		{name: "trailing data", input: validConfig + ` {}`},
 		{name: "not json", input: `team: x`},
@@ -290,6 +301,149 @@ func TestValidateRefusesAHandBuiltConfig(t *testing.T) {
 			var fe *FieldError
 			if err := c.Validate(); !errors.As(err, &fe) || !strings.Contains(fe.Field, tc.field) {
 				t.Fatalf("Validate() error = %v, want a *FieldError on %s", err, tc.field)
+			}
+		})
+	}
+}
+
+// profileInConfig is validConfig with notary_profile set to name, which is
+// encoded as a JSON string so a name with quotes or control characters still
+// reaches Parse as that name.
+func profileInConfig(t *testing.T, name string) string {
+	t.Helper()
+	enc, err := json.Marshal(name)
+	if err != nil {
+		t.Fatalf("encode %q: %v", name, err)
+	}
+	return mutate(t, `"notary_profile": "agent-clis-notary"`, `"notary_profile": `+string(enc))
+}
+
+func TestNotaryProfile(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		profile string
+		valid   bool
+	}{
+		{name: "the shipped name is accepted", profile: "agent-clis-notary", valid: true},
+		{name: "one letter is accepted", profile: "a", valid: true},
+		{name: "one digit is accepted", profile: "7", valid: true},
+		{name: "dots, underscores and hyphens inside are accepted", profile: "Agent.Clis_notary-2", valid: true},
+		{name: "64 characters are accepted", profile: strings.Repeat("a", 64), valid: true},
+		{name: "65 characters are refused", profile: strings.Repeat("a", 65)},
+		{name: "a leading hyphen is refused, it would read as a flag", profile: "-x"},
+		{name: "a flag-shaped name is refused", profile: "--password"},
+		{name: "a leading dot is refused", profile: ".hidden"},
+		{name: "a leading underscore is refused", profile: "_x"},
+		{name: "a space is refused", profile: "my profile"},
+		{name: "a path separator is refused", profile: "a/b"},
+		{name: "an equals sign is refused", profile: "a=b"},
+		{name: "a newline is refused", profile: "a\nb"},
+		{name: "a trailing newline is refused", profile: "agent-clis-notary\n"},
+		{name: "a quote is refused", profile: `a"b`},
+		{name: "a leading unicode letter is refused", profile: "профиль"},
+		{name: "an accented letter inside is refused", profile: "caf\u00e9"},
+		{name: "a unicode hyphen is refused", profile: "a\u2010b"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			parsed, parseErr := Parse([]byte(profileInConfig(t, tt.profile)))
+
+			// A configuration built in code is validated with the same rule.
+			built, err := Parse([]byte(validConfig))
+			if err != nil {
+				t.Fatalf("Parse(validConfig) error = %v", err)
+			}
+			cli := built.CLIs["youtrack-agent-cli"]
+			cli.NotaryProfile = tt.profile
+			built.CLIs["youtrack-agent-cli"] = cli
+			validateErr := built.Validate()
+			readyErr := cli.ReadyToNotarize("youtrack-agent-cli")
+
+			if tt.valid {
+				if parseErr != nil || validateErr != nil || readyErr != nil {
+					t.Fatalf("Parse() = %v, Validate() = %v, ReadyToNotarize() = %v, want all nil", parseErr, validateErr, readyErr)
+				}
+				got, err := parsed.CLI("youtrack-agent-cli")
+				if err != nil {
+					t.Fatalf("CLI() error = %v", err)
+				}
+				if got.NotaryProfile != tt.profile {
+					t.Errorf("NotaryProfile = %q, want %q", got.NotaryProfile, tt.profile)
+				}
+				return
+			}
+			for _, got := range []struct {
+				source string
+				err    error
+			}{{"Parse", parseErr}, {"Validate", validateErr}} {
+				var fe *FieldError
+				if !errors.As(got.err, &fe) || !strings.Contains(fe.Field, "notary_profile") {
+					t.Errorf("%s() error = %v, want a *FieldError on notary_profile", got.source, got.err)
+				}
+			}
+			var nre *NotReadyError
+			if !errors.As(readyErr, &nre) || !strings.Contains(readyErr.Error(), "notary_profile is malformed") || !strings.Contains(readyErr.Error(), "store-credentials") {
+				t.Errorf("ReadyToNotarize() error = %v, want a *NotReadyError naming the malformed profile and how to store credentials", readyErr)
+			}
+		})
+	}
+}
+
+func TestReadyToNotarizeRefusesAnEmptyProfile(t *testing.T) {
+	t.Parallel()
+
+	c, err := Parse([]byte(profileInConfig(t, "")))
+	if err != nil {
+		t.Fatalf("Parse() with an empty notary_profile error = %v, want it to load", err)
+	}
+	cli, err := c.CLI("youtrack-agent-cli")
+	if err != nil {
+		t.Fatalf("CLI() error = %v", err)
+	}
+	if err := c.Validate(); err != nil {
+		t.Errorf("Validate() with an empty notary_profile error = %v, want nil", err)
+	}
+	err = cli.ReadyToNotarize("youtrack-agent-cli")
+	var nre *NotReadyError
+	if !errors.As(err, &nre) {
+		t.Fatalf("ReadyToNotarize() error = %v, want a *NotReadyError", err)
+	}
+	if nre.CLI != "youtrack-agent-cli" {
+		t.Errorf("CLI = %q, want the CLI's name", nre.CLI)
+	}
+	for _, want := range []string{"notary_profile is empty", "xcrun notarytool store-credentials", "tools/sign-release/config.json"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("message %q lacks %q", err, want)
+		}
+	}
+}
+
+func TestReadyToSignAndReadyToNotarizeAreIndependent(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		cli        CLI
+		wantSign   bool
+		wantNotary bool
+	}{
+		{name: "a certificate without a profile signs but does not notarize", cli: CLI{CertSHA1: validSHA1}, wantSign: true},
+		{name: "a profile without a certificate notarizes but does not sign", cli: CLI{NotaryProfile: "agent-clis-notary"}, wantNotary: true},
+		{name: "both", cli: CLI{CertSHA1: validSHA1, NotaryProfile: "agent-clis-notary"}, wantSign: true, wantNotary: true},
+		{name: "neither", cli: CLI{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tt.cli.ReadyToSign("youtrack-agent-cli") == nil; got != tt.wantSign {
+				t.Errorf("ReadyToSign() ready = %t, want %t", got, tt.wantSign)
+			}
+			if got := tt.cli.ReadyToNotarize("youtrack-agent-cli") == nil; got != tt.wantNotary {
+				t.Errorf("ReadyToNotarize() ready = %t, want %t", got, tt.wantNotary)
 			}
 		})
 	}

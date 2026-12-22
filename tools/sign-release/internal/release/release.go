@@ -60,6 +60,11 @@ func Run(ctx context.Context, r runner.Runner, p Params) (Result, error) {
 	if err := ghAuthStatus(ctx, r, p.GH); err != nil {
 		return Result{}, err
 	}
+	// A missing or broken notarytool keychain profile stops the run before any
+	// download, Keychain prompt or signature.
+	if err := notaryHistory(ctx, r, pl, notaryCallTimeout); err != nil {
+		return Result{}, err
+	}
 	rel, err := resolve(ctx, r, p.GH, pl)
 	if err != nil {
 		return Result{}, err

@@ -43,7 +43,9 @@ the Developer ID Application signature of the prebuilt binary (team
 runtime) with a designated requirement pinned to the signing certificate's leaf
 hash, so the same identity holds across signed upgrades. A source build
 (`go build`, `go install`) is ad hoc signed and has a new identity after each
-rebuild. The signed archives are not notarized. A pre-v0.13.0 item needs a
+rebuild. From v0.13.1 the signed binaries are also notarized; Gatekeeper
+checks the ticket online, since a bare binary cannot carry a stapled one. A
+pre-v0.13.0 item needs a
 one-time transition per profile, and
 [Verifying a download](youtrack-agent-cli/docs/homebrew.md#verifying-a-download)
 says what the release attestations do and do not cover.

@@ -18,7 +18,8 @@ distribution channels:
   `CGO_ENABLED=1`, so OAuth credentials remain in the native macOS Keychain,
   reached through the shared core secret store, and it is signed with a
   Developer ID Application certificate so its Keychain identity survives
-  upgrades. It is not notarized and needs macOS 13 or later.
+  upgrades. From v0.13.1 it is also notarized by Apple. It needs macOS 13 or
+  later.
 
 The portable archive has no local OAuth or token storage, REST client,
 journal, mutation command, native helper, or Homebrew package. That is a
@@ -74,8 +75,10 @@ The Formula pins the SHA-256 of the signed darwin archive for your architecture
 nothing and removes no Gatekeeper quarantine. The binary is signed by Developer
 ID Application, team `5XCS9FFW5Z`, code identifier
 `dev.abigotado.youtrack-agent-cli`, with the hardened runtime and a designated
-requirement pinned to the signing certificate. The archives are not notarized,
-which matters only for a file downloaded with a browser. See [Verifying a
+requirement pinned to the signing certificate. From v0.13.1 the binaries are
+notarized, so a copy downloaded with a browser passes Gatekeeper, which checks
+the ticket online because a bare binary cannot carry a stapled one; v0.13.0 is
+signed but not notarized. See [Verifying a
 download](docs/homebrew.md#verifying-a-download) to check the signature and
 bind the binary to its CI build. It includes the standard explicit-profile
 OAuth and Keychain commands:

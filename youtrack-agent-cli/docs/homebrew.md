@@ -25,9 +25,12 @@ a Developer ID Application certificate (team `5XCS9FFW5Z`, hardened runtime,
 code identifier `dev.abigotado.youtrack-agent-cli`) and carries a designated
 requirement pinned to that certificate's leaf hash, which is how the Keychain
 recognizes the same program across upgrades. The minimum macOS version is 13.
-The archives are not notarized: that matters only for a file downloaded with a
-browser, which gets a Gatekeeper quarantine mark; `brew` and `curl` do not set
-one. Notarization is out of scope. See [Verifying a
+From v0.13.1 the binaries are also notarized by Apple; v0.13.0 is signed but
+not notarized. Notarization matters for a file downloaded with a browser, which
+gets a Gatekeeper quarantine mark (`brew` and `curl` do not set one): a
+notarized binary passes Gatekeeper, an unnotarized one is blocked. A bare
+executable in a `.tar.gz` cannot carry a stapled ticket, so Gatekeeper looks the
+ticket up online the first time a downloaded copy runs. See [Verifying a
 download](#verifying-a-download) to check what you installed.
 
 ### Decision record: signed prebuilt binary formula (2026-12)
@@ -206,6 +209,23 @@ attestation check needs the `gh` CLI (logged in) and Go.
    one signature in the expected place. The attestation covers the machine
    code only, not the signature, so step 1 stays mandatory: the stream proves
    which code was built, the signature proves who signed it.
+3. Check notarization (v0.13.1 and later). Gatekeeper's verdict matters for a
+   browser download, so check such a copy: download the darwin archive for
+   your architecture from the release page with a browser, unpack it in Finder
+   (Archive Utility carries the quarantine mark over to the extracted file),
+   and run in the unpacked folder:
+
+   ```bash
+   xattr -p com.apple.quarantine ./youtrack-agent-cli
+   spctl -a -vv -t install ./youtrack-agent-cli
+   ```
+
+   The first command must print a quarantine value, which shows you are
+   checking a browser download. The second must print `accepted` and
+   `source=Notarized Developer ID`. The ticket is not stapled to the binary (a
+   bare executable cannot carry one), so `spctl` and Gatekeeper look it up
+   online; without a network connection the check cannot confirm the ticket.
+   v0.13.0 and earlier report `Unnotarized Developer ID` here.
 
 What this chain does and does not prove:
 
@@ -217,8 +237,11 @@ What this chain does and does not prove:
 - The release is published as an immutable release, so its assets cannot be
   replaced afterwards; a faulty release is superseded by the next patch
   version, never re-uploaded.
-- The archives are signed but not notarized. Verification above does not
-  replace Gatekeeper's check on a browser download, which is out of scope.
+- From v0.13.1 the binaries are notarized: Apple checked the signed binaries
+  and issued a ticket for their code directory hashes before the release was
+  published. Notarization says Apple's automated scan found no problem; it
+  does not bind the binary to the CI build, which steps 1 and 2 do. v0.13.0 is
+  signed but not notarized.
 
 ## Write boundaries
 

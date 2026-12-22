@@ -31,7 +31,15 @@ const (
 	testGH      = "/opt/test/bin/gh"
 	testCertSHA = "7b35c316aa0000000000000000000000000a8531"
 	testRelID   = 4242
+	// testNotaryProfile is the notary_profile of the real config.json.
+	testNotaryProfile = "agent-clis-notary"
 )
+
+// notaryHistoryCommand is the one notarytool command Run starts, the preflight
+// that proves the keychain profile works.
+func notaryHistoryCommand() []string {
+	return []string{XcrunPath, "notarytool", "history", "--keychain-profile", testNotaryProfile, "--output-format", "json"}
+}
 
 var testCommit = strings.Repeat("a", 40)
 
@@ -140,6 +148,12 @@ type scenario struct {
 	authErr    error
 	onVerify   func() // called when a verify command arrives
 	calls      [][]string
+	// ctxs holds the context of each recorded command, by index of calls.
+	ctxs []context.Context
+
+	// historyOut and historyErr answer the notarytool history preflight.
+	historyOut string
+	historyErr error
 
 	// intercept sees every command after it is recorded and before the default
 	// answers; handled reports that it answered.
@@ -212,6 +226,7 @@ func newScenario(t *testing.T) *scenario {
 		tagObjects: map[string]string{},
 		verifyOut:  map[string]string{},
 		verifyErr:  map[string]error{},
+		historyOut: `{"history":[]}`,
 		params: Params{
 			Config: cfg, CLI: testCLI, Version: testVersion, GH: testGH, WorkDir: newWorkDir(t),
 			Limits: Limits{MaxArchive: 1 << 20, MaxChecksums: 4096, MaxEntry: 1 << 20, MaxExtracted: 4 << 20},
@@ -305,8 +320,9 @@ func (s *scenario) pages() string {
 
 func (s *scenario) record(argv []string) { s.calls = append(s.calls, slices.Clone(argv)) }
 
-func (s *scenario) Run(_ context.Context, argv []string, stdin []byte) ([]byte, []byte, error) {
+func (s *scenario) Run(ctx context.Context, argv []string, stdin []byte) ([]byte, []byte, error) {
 	s.record(argv)
+	s.ctxs = append(s.ctxs, ctx)
 	if s.intercept != nil {
 		if out, errOut, err, handled := s.intercept(argv, stdin); handled {
 			return out, errOut, err
@@ -315,6 +331,17 @@ func (s *scenario) Run(_ context.Context, argv []string, stdin []byte) ([]byte, 
 	fail := func() ([]byte, []byte, error) {
 		s.t.Errorf("unexpected command %q", argv)
 		return nil, nil, fmt.Errorf("unexpected command %q", argv)
+	}
+	if len(argv) > 0 && argv[0] == XcrunPath {
+		// The fake answers only the exact history argv; any other notarytool
+		// spelling, a credential flag included, is an unexpected command.
+		if !slices.Equal(argv, notaryHistoryCommand()) {
+			return fail()
+		}
+		if s.historyErr != nil {
+			return []byte(s.historyOut), []byte("Error: No Keychain password item found for profile: " + testNotaryProfile), s.historyErr
+		}
+		return []byte(s.historyOut), nil, nil
 	}
 	if len(argv) < 2 || argv[0] != testGH {
 		return fail()
