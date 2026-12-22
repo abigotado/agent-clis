@@ -128,7 +128,7 @@ func TestFinishReportsTheReleaseStateAfterAFailedPublish(t *testing.T) {
 					t.Fatalf("error %q lacks %q", msg, want)
 				}
 			}
-			for _, bad := range append(tt.notWant, "GH_TOKEN", "auth token", "--clobber", "release upload", "restored to") {
+			for _, bad := range append(tt.notWant, "GH_TOKEN", "auth token", "--clobber", "release upload", "was restored") {
 				if strings.Contains(msg, bad) {
 					t.Fatalf("error %q holds %q", msg, bad)
 				}
@@ -158,4 +158,34 @@ func TestFinishReadsTheStateAfterTheCallerIsCancelled(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), draftNote) {
 		t.Fatalf("Finish() error = %v, want the draft recovery from a read that outlived the cancelled context", err)
 	}
+}
+
+// TestFinishReadsThePinnedReleaseWhenTheListShowsItPublic shows that when the
+// release list, right after the upload, names exactly the pinned release but
+// not as a draft, the target is proven, so the one recovery read runs and
+// reports the state instead of calling the target unproven. Nothing more is
+// uploaded.
+func TestFinishReadsThePinnedReleaseWhenTheListShowsItPublic(t *testing.T) {
+	p := newPub(t)
+	p.onList = func(n int) {
+		if n == 3 {
+			p.s.rel.Draft = false
+			p.published = true
+		}
+	}
+	_, err := p.finish(goodAnswers)
+	if err == nil {
+		t.Fatal("Finish() error = nil")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "release 4242 is public") || strings.Contains(msg, "not proven") {
+		t.Fatalf("error %q, want the public state from the read and no unproven-target claim", msg)
+	}
+	if p.relReads != 1 {
+		t.Fatalf("%d release reads, want exactly the one recovery read", p.relReads)
+	}
+	if p.uploadCount() != 1 {
+		t.Fatalf("%d uploads ran, want only the signed files", p.uploadCount())
+	}
+	wantNoPatch(t, p)
 }

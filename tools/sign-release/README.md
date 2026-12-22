@@ -283,7 +283,7 @@ afterwards.
        (`.github/workflows/release.yaml`) runs only on a push of the tag
        (lines 3-6); its "Create the draft" step refuses only while a release
        for the tag exists (lines 363-367) and otherwise runs `gh release
-       create --draft` (lines 379-387), so with the old draft gone CI builds a
+       create --draft` (lines 379-388), so with the old draft gone CI builds a
        clean one. The tag must still point at the run's commit (the job
        checks it, lines 319-325 and 389-395).
     4. Run the tool again.

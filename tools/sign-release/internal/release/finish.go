@@ -123,11 +123,13 @@ func Finish(ctx context.Context, r runner.Runner, p Params, res Result, c Consol
 		return Published{}, failed(err)
 	}
 	if err := checkIdentity(ctx, r, p.GH, pl, res.ReleaseID, "after the upload,"); err != nil {
+		var public *notDraftRefusal
 		var ref *Refusal
-		if errors.As(err, &ref) {
+		if errors.As(err, &ref) && !errors.As(err, &public) {
 			return Published{}, unproven(err)
 		}
-		// A failed list proves nothing either way; failed reads the release.
+		// The pinned release is the only one with the tag but not a draft, or
+		// the list failed and proves nothing either way: read the release.
 		return Published{}, failed(err)
 	}
 	rel, err := readRelease(ctx, r, p.GH, pl, res.ReleaseID, StepUpload)
@@ -225,10 +227,10 @@ func reportState(ctx context.Context, r runner.Runner, gh string, pl plan, res R
 	rel, err := readRelease(ctx, r, gh, pl, res.ReleaseID, StepPublish)
 	switch {
 	case err != nil:
-		return fmt.Sprintf("release state unknown (%v): nothing was restored and nothing more is uploaded; stop, inspect release %d in the GitHub UI and upload nothing", err, res.ReleaseID)
+		return fmt.Sprintf("release state unknown (%v): nothing more is uploaded; stop, inspect release %d in the GitHub UI and upload nothing", err, res.ReleaseID)
 	case !*rel.Draft:
-		return fmt.Sprintf("release %d is public: nothing was restored and nothing more is uploaded; stop, inspect it in the GitHub UI, upload nothing, and cut the next patch version if its assets are wrong", res.ReleaseID)
+		return fmt.Sprintf("release %d is public: nothing more is uploaded; stop, inspect it in the GitHub UI, upload nothing, and cut the next patch version if its assets are wrong", res.ReleaseID)
 	}
-	return fmt.Sprintf("release %d is still a draft that may hold signed darwin assets no attestation covers (a re-run refuses it): nothing was restored and nothing more is uploaded; recover by hand with no command (\"Failure and recovery\" in tools/sign-release/README.md): (1) in the GitHub Actions UI confirm the original release run for the tag %s is still re-runnable (inside GitHub's rerun limit) and the tag still points at %s; if either fails, keep the draft and stop; (2) otherwise delete the draft in the GitHub UI; (3) use Re-run all jobs on that release run; (4) run sign-release again",
+	return fmt.Sprintf("release %d is still a draft that may hold signed darwin assets no attestation covers (a re-run refuses it): nothing more is uploaded; recover by hand with no command (\"Failure and recovery\" in tools/sign-release/README.md): (1) in the GitHub Actions UI confirm the original release run for the tag %s is still re-runnable (inside GitHub's rerun limit) and the tag still points at %s; if either fails, keep the draft and stop; (2) otherwise delete the draft in the GitHub UI; (3) use Re-run all jobs on that release run; (4) run sign-release again",
 		res.ReleaseID, pl.tag, res.Commit)
 }

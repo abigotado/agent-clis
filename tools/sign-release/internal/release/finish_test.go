@@ -549,7 +549,7 @@ func TestFinishChecksTheReleaseAfterTheUpload(t *testing.T) {
 			}
 			_, err := p.finish(goodAnswers)
 			wantRefusal(t, err, StepUpload, tt.substr)
-			if p.uploadCount() != 1 { // the signed files; nothing is restored
+			if p.uploadCount() != 1 { // the signed files only
 				t.Fatalf("%d uploads ran, want 1", p.uploadCount())
 			}
 			wantNoPatch(t, p)
@@ -673,7 +673,7 @@ func TestFinishPublishFailureDoesNotRetry(t *testing.T) {
 	}
 	c, _ := p.console(goodAnswers)
 	_, err = Finish(t.Context(), p.s, p.s.params, res, c)
-	wantRefusal(t, err, StepPublish, "may or may not be published")
+	wantRefusal(t, err, StepPublish, "the publishing PATCH did not complete")
 	if patchAt != 1 {
 		t.Fatalf("%d PATCH commands, want exactly one", patchAt)
 	}
@@ -977,8 +977,8 @@ func TestFinishPatchFailureReportsADraft(t *testing.T) {
 	}
 	c, _ := p.console(goodAnswers)
 	_, err = Finish(t.Context(), p.s, p.s.params, res, c)
-	wantRefusal(t, err, StepPublish, "may or may not be published")
-	for _, want := range []string{"inspect it in the GitHub UI", draftNote} {
+	wantRefusal(t, err, StepPublish, "the publishing PATCH did not complete")
+	for _, want := range []string{"never retry it blindly", draftNote} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("error %q lacks %q", err, want)
 		}
@@ -1064,7 +1064,7 @@ func TestFinishChecksTheReleaseIdentityAroundTheUpload(t *testing.T) {
 				t.Fatalf("error %q lacks the unproven-target note", msg)
 			}
 			if tt.wantUploads == 0 && strings.Contains(msg, draftNote) {
-				t.Fatalf("error %q gives restore advice before anything was uploaded", msg)
+				t.Fatalf("error %q gives draft recovery before anything was uploaded", msg)
 			}
 		})
 	}
