@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const restoreNote = "was restored to the original darwin assets (digests verified)"
@@ -142,7 +143,11 @@ func TestFinishNamesTheManualRecoveryWhenTheRestoreFails(t *testing.T) {
 				}
 			}
 			// No printed command may embed or fetch a token.
-			manual := err.Error()[strings.Index(err.Error(), "restore the originals on the pinned"):]
+			at := strings.Index(err.Error(), "restore the originals on the pinned")
+			if at < 0 {
+				t.Fatalf("error %q lacks the manual recovery text", err)
+			}
+			manual := err.Error()[at:]
 			for _, banned := range []string{"GH_TOKEN", "auth token", "token=", "--clobber", "release upload", "shasum", "api --hostname"} {
 				if strings.Contains(manual, banned) {
 					t.Fatalf("error %q holds %q: the manual text must print no command", err, banned)
@@ -283,4 +288,45 @@ func TestFinishPublicationDuringTheRestoreUploadTouchesNothingMore(t *testing.T)
 			wantNoPatch(t, p)
 		})
 	}
+}
+
+// TestFinishReadsTheReleaseEvenWhenTheRestoreUploadUsedItsTime shows the read
+// after the restore upload has its own deadline: an upload that runs out its
+// time still gets the release read, and a read that then fails reports the
+// release state as unknown and offers no manual upload.
+func TestFinishReadsTheReleaseEvenWhenTheRestoreUploadUsedItsTime(t *testing.T) {
+	setup := func(p *pub) {
+		p.s.params.RestoreTimeout = 50 * time.Millisecond
+		p.moveTagAtRead = 2
+		inner := p.s.intercept
+		p.s.intercept = func(argv []string, stdin []byte) ([]byte, []byte, error, bool) {
+			if isUpload(argv) && p.uploadCount() >= 2 {
+				p.uploads = append(p.uploads, slices.Clone(argv))
+				ctx := p.s.ctxs[len(p.s.ctxs)-1]
+				<-ctx.Done()
+				return nil, nil, ctx.Err(), true
+			}
+			return inner(argv, stdin)
+		}
+	}
+	t.Run("the read still runs and finds a draft", func(t *testing.T) {
+		p := newPub(t)
+		setup(p)
+		_, err := p.finish(goodAnswers)
+		if err == nil || !strings.Contains(err.Error(), "automatic restore failed") || strings.Contains(err.Error(), "state unknown") {
+			t.Fatalf("Finish() error = %v, want a failed restore with a known draft state", err)
+		}
+	})
+	t.Run("the read fails", func(t *testing.T) {
+		p := newPub(t)
+		setup(p)
+		p.relReadFail = map[int]string{3: "error"}
+		_, err := p.finish(goodAnswers)
+		if err == nil || !strings.Contains(err.Error(), "release state unknown") {
+			t.Fatalf("Finish() error = %v, want release state unknown", err)
+		}
+		if strings.Contains(err.Error(), "automatic restore failed") || strings.Contains(err.Error(), "restore the originals on the pinned") {
+			t.Fatalf("error %q offers manual recovery for an unknown state", err)
+		}
+	})
 }

@@ -70,6 +70,10 @@ type Params struct {
 	// its --timeout. It must be a positive whole number of minutes; zero
 	// selects DefaultNotaryWait.
 	NotaryWait time.Duration
+	// RestoreTimeout bounds the checks and the upload of the automatic restore;
+	// zero selects DefaultRestoreTimeout. The read after the upload has its own
+	// deadline.
+	RestoreTimeout time.Duration
 }
 
 // DefaultNotaryWait is the notarytool --timeout used when Params.NotaryWait is

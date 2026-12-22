@@ -116,11 +116,17 @@ func Finish(ctx context.Context, r runner.Runner, p Params, res Result, c Consol
 	// holding signed assets no attestation covers. restore puts the originals
 	// back and proves it; it never touches a release that is no longer a draft.
 	restore := func(cause error) error {
-		rerr := restoreDraft(ctx, r, p.GH, pl, res)
+		timeout := p.RestoreTimeout
+		if timeout == 0 {
+			timeout = DefaultRestoreTimeout
+		}
+		rerr := restoreDraft(ctx, r, p.GH, pl, res, timeout)
 		switch {
 		case rerr == nil:
 			say("restore: the original darwin assets are back on the draft release %d and their digests match", res.ReleaseID)
 			return fmt.Errorf("%w; the draft release %d was restored to the original darwin assets (digests verified), so a re-run can start from the beginning", cause, res.ReleaseID)
+		case errors.Is(rerr, errStateUnknown):
+			return fmt.Errorf("%w; release state unknown: the restore upload ran but release %d could not be read afterwards (%v); read it with gh before doing anything else", cause, res.ReleaseID, rerr)
 		case errors.Is(rerr, errPublishedDuringRestore):
 			return fmt.Errorf("%w; release %d became public while the restore ran, so the originals may have replaced published assets: read the release with gh before doing anything else, and cut the next patch version", cause, res.ReleaseID)
 		case errors.Is(rerr, errPublished):

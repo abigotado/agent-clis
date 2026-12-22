@@ -282,30 +282,47 @@ draft is restored. Delete it afterwards.
   not guess which release took the files after an identity failure.
 
   If the restore itself fails, the error says so and prints the pinned release
-  ID, the absolute path and sha256 of each of the three originals and a pointer
-  to this section. It prints no command, so no credential is ever in the
-  text. Recover by hand, as the repository owner (the owner's login, not the
-  active gh account), and only while the pinned release is still a draft:
+  ID, its tag, the absolute path and sha256 of each of the three originals and
+  a pointer to this section. It prints no command, so no credential is ever in
+  the text. If the error says "release state unknown", the restore upload ran
+  but the release could not be read afterwards: read it first (step 1) and do
+  nothing else until you know whether it is still a draft.
+
+  Recover by hand, only while the pinned release is still a draft. Run every
+  `gh` command below as the repository owner by giving that one command the
+  owner's token in `GH_TOKEN` (for example `GH_TOKEN=$(gh auth token --hostname
+  github.com --user <owner>) gh ...`), never exported and never left in your
+  shell; the active gh account is not the owner. Before the first write, check
+  that `gh api user --jq .login` prints the owner under that same token.
 
   1. Read the pinned release by ID and confirm it is a draft:
-     `gh api --hostname github.com repos/abigotado/agent-clis/releases/<id>`.
-     If it is published, stop: published assets cannot be changed; cut the next
+     `gh api --hostname github.com repos/<owner>/<repo>/releases/<id>`. If it
+     is published, stop: published assets cannot be changed; cut the next
      patch version.
-  2. List the releases of the tag and make sure exactly one draft carries it
-     and that it is the pinned release. `gh release upload` finds its target by
-     tag, so resolve any second release with the tag first (this is also what
-     the "not proven that the pinned release took the files" refusal asks for).
+  2. List the releases of the tag from the error and make sure exactly one
+     draft carries it and that it is the pinned release. `gh release upload`
+     finds its target by tag, so resolve any second release with the tag first
+     (this is also what the "not proven that the pinned release took the
+     files" refusal asks for).
   3. Check that each of the three originals in the work directory still has
      the sha256 the error printed (`shasum -a 256 <file>`). If one differs,
      download the asset again from a release you trust before uploading.
   4. Upload the three originals (both darwin archives and
      `checksums-darwin.txt`, from the top of the work directory, not `signed/`)
-     with `gh release upload youtrack-agent-cli/v0.13.0 <files> --clobber --repo
-     github.com/abigotado/agent-clis`. `--clobber` deletes an existing asset
-     before it uploads, which is acceptable only on a draft.
+     with `gh release upload <tag from the error> <files> --clobber --repo
+     github.com/<owner>/<repo>`. `--clobber` deletes an existing asset before
+     it uploads, which is acceptable only on a draft.
   5. Read the release by ID again, confirm it is still a draft and that each
      darwin asset's `digest` equals the sha256 of its original, then run the
      tool again.
+
+  **Accepted limit (operator-accepted).** `gh release upload` resolves its
+  target by tag and has no way to name a release ID, so a draft swapped in
+  under the tag between the tool's ID check and the upload could receive the
+  originals (the tool, and step 2 above, check the ID before the write and
+  read it back after, which detects the swap only after the fact). The
+  operator accepted this: only the repository owner and CI can create releases
+  here. The same applies to the signed upload itself.
 - **The PATCH fails.** The release may or may not be public. Read it before
   anything else: `gh api --hostname github.com repos/abigotado/agent-clis/releases/<id>`.
   If it is still a draft the tool has already restored it (see above); if it is

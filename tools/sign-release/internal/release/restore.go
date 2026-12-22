@@ -9,10 +9,19 @@ import (
 	"github.com/abigotado/agent-clis/tools/sign-release/internal/runner"
 )
 
-// restoreTimeout bounds the whole automatic restore. It runs on a context cut
-// loose from the caller's, so Ctrl-C during the publish prompt does not leave
-// the draft holding signed assets.
-const restoreTimeout = 10 * time.Minute
+// DefaultRestoreTimeout bounds the checks and the upload of the automatic
+// restore. It runs on a context cut loose from the caller's, so Ctrl-C during
+// the publish prompt does not leave the draft holding signed assets.
+const DefaultRestoreTimeout = 10 * time.Minute
+
+// restoreReadTimeout bounds everything after the restore upload. It has its own
+// deadline, so an upload that used up its time cannot stop the read that tells
+// whether the release went public.
+const restoreReadTimeout = 2 * time.Minute
+
+// errStateUnknown reports that the pinned release could not be read after the
+// restore upload, so nothing is known about its state.
+var errStateUnknown = errors.New("the release state is unknown after the restore upload")
 
 // errPublished reports a release that is no longer a draft. It is never
 // restored: a published release is immutable and the tool does not touch it.
@@ -29,8 +38,9 @@ var errPublishedDuringRestore = errors.New("the release became public while the 
 // returns errPublished, uploading nothing, unless it is still a draft, and it
 // uploads only when exactly the pinned release carries the tag, because gh
 // uploads to the release it finds by tag.
-func restoreDraft(ctx context.Context, r runner.Runner, gh string, pl plan, res Result) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), restoreTimeout)
+func restoreDraft(ctx context.Context, r runner.Runner, gh string, pl plan, res Result, timeout time.Duration) error {
+	base := context.WithoutCancel(ctx)
+	ctx, cancel := context.WithTimeout(base, timeout)
 	defer cancel()
 	if len(res.originals) != 3 {
 		return fmt.Errorf("the run holds %d original files, want 3", len(res.originals))
@@ -58,18 +68,20 @@ func restoreDraft(ctx context.Context, r runner.Runner, gh string, pl plan, res 
 	// already have replaced assets), read the pinned release afterwards: one
 	// that went public is reported and nothing more is written.
 	uploadErr := uploadFiles(ctx, r, gh, pl, res.originals)
-	rel, err = readRelease(ctx, r, gh, pl, res.ReleaseID, StepRestore)
-	if err == nil && !rel.Draft {
+	readCtx, cancelRead := context.WithTimeout(base, restoreReadTimeout)
+	defer cancelRead()
+	rel, err = readRelease(readCtx, r, gh, pl, res.ReleaseID, StepRestore)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errStateUnknown, err)
+	}
+	if !rel.Draft {
 		return errPublishedDuringRestore
 	}
 	if uploadErr != nil {
 		return uploadErr
 	}
-	if err != nil {
+	if err := checkIdentity(readCtx, r, gh, pl, res.ReleaseID, "after the restore,"); err != nil {
 		return err
 	}
-	if err := checkIdentity(ctx, r, gh, pl, res.ReleaseID, "after the restore,"); err != nil {
-		return err
-	}
-	return checkAssetSet(ctx, r, gh, pl, res.limits, StepRestore, rel, res.AssetIDs, res.originals)
+	return checkAssetSet(readCtx, r, gh, pl, res.limits, StepRestore, rel, res.AssetIDs, res.originals)
 }
