@@ -54,15 +54,19 @@ func restoreDraft(ctx context.Context, r runner.Runner, gh string, pl plan, res 
 	if err := recheckFiles(res.originals, res.limits.MaxArchive); err != nil {
 		return err
 	}
-	if err := uploadFiles(ctx, r, gh, pl, res.originals); err != nil {
-		return err
-	}
+	// Whether the upload succeeded or failed (a failed --clobber upload may
+	// already have replaced assets), read the pinned release afterwards: one
+	// that went public is reported and nothing more is written.
+	uploadErr := uploadFiles(ctx, r, gh, pl, res.originals)
 	rel, err = readRelease(ctx, r, gh, pl, res.ReleaseID, StepRestore)
+	if err == nil && !rel.Draft {
+		return errPublishedDuringRestore
+	}
+	if uploadErr != nil {
+		return uploadErr
+	}
 	if err != nil {
 		return err
-	}
-	if !rel.Draft {
-		return errPublishedDuringRestore
 	}
 	if err := checkIdentity(ctx, r, gh, pl, res.ReleaseID, "after the restore,"); err != nil {
 		return err

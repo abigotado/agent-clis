@@ -281,29 +281,31 @@ draft is restored. Delete it afterwards.
   touches a published release (the error says nothing was restored). It does
   not guess which release took the files after an identity failure.
 
-  If the restore itself fails, the error says so and prints the manual command
-  with the real paths and the sha256 of each original; run it, then run the
-  tool again. Its shape is:
+  If the restore itself fails, the error says so and prints the pinned release
+  ID, the absolute path and sha256 of each of the three originals and a pointer
+  to this section. It prints no command, so no credential is ever in the
+  text. Recover by hand, as the repository owner (the owner's login, not the
+  active gh account), and only while the pinned release is still a draft:
 
-  ```bash
-  token=$(gh auth token --hostname github.com --user abigotado) && [ -n "$token" ] \
-    && [ "$(GH_TOKEN="$token" gh api --hostname github.com user --jq .login)" = abigotado ] \
-    && [ "$(shasum -a 256 '<workdir>/<original>' | cut -d' ' -f1)" = <sha256 of that original> ] \
-    && GH_TOKEN="$token" gh release upload youtrack-agent-cli/v0.13.0 \
-      '<workdir>/checksums-darwin.txt' \
-      '<workdir>/youtrack-agent-cli_0.13.0_darwin_amd64.tar.gz' \
-      '<workdir>/youtrack-agent-cli_0.13.0_darwin_arm64.tar.gz' \
-      --clobber --repo github.com/abigotado/agent-clis
-  ```
-
-  The command stops unless the owner's token exists, `gh api user` prints the
-  owner under it and every file still has the digest it was downloaded with.
-  `gh` uploads by tag, so run it only while exactly one release carries the tag
-  and it is the pinned draft. If the refusal says it is not proven that the
-  pinned release took the files (a second release with the tag appeared, or the
-  pinned one was replaced), nothing was restored automatically: resolve the
-  duplicate first, then run the command. `--clobber` deletes an existing asset
-  before it uploads, which is acceptable only on a draft.
+  1. Read the pinned release by ID and confirm it is a draft:
+     `gh api --hostname github.com repos/abigotado/agent-clis/releases/<id>`.
+     If it is published, stop: published assets cannot be changed; cut the next
+     patch version.
+  2. List the releases of the tag and make sure exactly one draft carries it
+     and that it is the pinned release. `gh release upload` finds its target by
+     tag, so resolve any second release with the tag first (this is also what
+     the "not proven that the pinned release took the files" refusal asks for).
+  3. Check that each of the three originals in the work directory still has
+     the sha256 the error printed (`shasum -a 256 <file>`). If one differs,
+     download the asset again from a release you trust before uploading.
+  4. Upload the three originals (both darwin archives and
+     `checksums-darwin.txt`, from the top of the work directory, not `signed/`)
+     with `gh release upload youtrack-agent-cli/v0.13.0 <files> --clobber --repo
+     github.com/abigotado/agent-clis`. `--clobber` deletes an existing asset
+     before it uploads, which is acceptable only on a draft.
+  5. Read the release by ID again, confirm it is still a draft and that each
+     darwin asset's `digest` equals the sha256 of its original, then run the
+     tool again.
 - **The PATCH fails.** The release may or may not be public. Read it before
   anything else: `gh api --hostname github.com repos/abigotado/agent-clis/releases/<id>`.
   If it is still a draft the tool has already restored it (see above); if it is

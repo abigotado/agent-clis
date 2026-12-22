@@ -100,7 +100,7 @@ func TestFinishNamesTheManualRecoveryWhenTheRestoreFails(t *testing.T) {
 			p.moveTagAtRead = 2
 			inner := p.s.intercept
 			p.s.intercept = func(argv []string, stdin []byte) ([]byte, []byte, error, bool) {
-				if isUpload(argv) && p.uploadCount() >= 1 {
+				if isUpload(argv) && p.uploadCount() >= 2 {
 					p.uploads = append(p.uploads, slices.Clone(argv))
 					return nil, []byte("HTTP 502"), exitErr(1), true
 				}
@@ -126,19 +126,8 @@ func TestFinishNamesTheManualRecoveryWhenTheRestoreFails(t *testing.T) {
 			}
 			work := p.s.params.WorkDir
 			for _, name := range []string{p.s.checksum, p.s.darwin[0], p.s.darwin[1]} {
-				if want := "'" + filepath.Join(work, name) + "'"; !strings.Contains(err.Error(), want) {
+				if want := filepath.Join(work, name) + " (sha256 "; !strings.Contains(err.Error(), want) {
 					t.Fatalf("error %q lacks the original %s", err, want)
-				}
-			}
-			for _, want := range []string{
-				"token=$(gh auth token --hostname github.com --user abigotado) && [ -n \"$token\" ]",
-				"= abigotado ]",
-				"shasum -a 256",
-				"&& GH_TOKEN=\"$token\" gh" + " release upload " + testTag + " '",
-				"exactly one release carries the tag",
-			} {
-				if !strings.Contains(err.Error(), want) {
-					t.Fatalf("error %q lacks %q", err, want)
 				}
 			}
 			for name, data := range originalFiles(t, p) {
@@ -147,9 +136,16 @@ func TestFinishNamesTheManualRecoveryWhenTheRestoreFails(t *testing.T) {
 					t.Fatalf("error %q lacks the sha256 of %s", err, name)
 				}
 			}
-			for _, want := range []string{"automatic restore failed", "no attestation covers", work, p.s.checksum, "--clobber", "re-run will refuse", "release upload " + testTag, "--repo github.com/" + testRepo, "and it is the draft release"} {
+			for _, want := range []string{"automatic restore failed", "no attestation covers", "pinned draft release 4242", testTag, "Failure and recovery", "tools/sign-release/README.md", "exactly one draft carries the tag"} {
 				if !strings.Contains(err.Error(), want) {
 					t.Fatalf("error %q lacks %q", err, want)
+				}
+			}
+			// No printed command may embed or fetch a token.
+			manual := err.Error()[strings.Index(err.Error(), "restore the originals on the pinned"):]
+			for _, banned := range []string{"GH_TOKEN", "auth token", "token=", "--clobber", "release upload", "shasum", "api --hostname"} {
+				if strings.Contains(manual, banned) {
+					t.Fatalf("error %q holds %q: the manual text must print no command", err, banned)
 				}
 			}
 			if strings.Contains(err.Error(), restoreNote) {
@@ -247,5 +243,44 @@ func TestPromptRefusesWhenTheFlushFails(t *testing.T) {
 	}
 	if out.Len() != 0 {
 		t.Fatalf("the question was printed despite the failed flush: %q", out.String())
+	}
+}
+
+// TestFinishPublicationDuringTheRestoreUploadTouchesNothingMore covers a draft
+// that goes public while the restore upload runs, whether the upload then
+// succeeds or exits non-zero after replacing some assets.
+func TestFinishPublicationDuringTheRestoreUploadTouchesNothingMore(t *testing.T) {
+	for _, failUpload := range []bool{false, true} {
+		name := "the upload succeeds"
+		if failUpload {
+			name = "partial upload, then publication and a non-zero exit"
+		}
+		t.Run(name, func(t *testing.T) {
+			p := newPub(t)
+			p.moveTagAtRead = 2
+			inner := p.s.intercept
+			p.s.intercept = func(argv []string, stdin []byte) ([]byte, []byte, error, bool) {
+				if isUpload(argv) && p.uploadCount() >= 2 {
+					stdout, stderr, err, ok := inner(argv, stdin)
+					p.published = true
+					if failUpload {
+						return stdout, []byte("HTTP 502"), exitErr(1), true
+					}
+					return stdout, stderr, err, ok
+				}
+				return inner(argv, stdin)
+			}
+			_, err := p.finish(goodAnswers)
+			if err == nil || !strings.Contains(err.Error(), "became public while the restore ran") {
+				t.Fatalf("Finish() error = %v, want the published-during-restore report", err)
+			}
+			if strings.Contains(err.Error(), restoreNote) || strings.Contains(err.Error(), "automatic restore failed") {
+				t.Fatalf("error %q claims a restore or offers a manual one", err)
+			}
+			if len(p.uploads) != 2 {
+				t.Fatalf("%d uploads ran, want the signed files and one restore attempt", len(p.uploads))
+			}
+			wantNoPatch(t, p)
+		})
 	}
 }

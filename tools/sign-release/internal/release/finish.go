@@ -100,31 +100,18 @@ func Finish(ctx context.Context, r runner.Runner, p Params, res Result, c Consol
 		return Published{}, err
 	}
 
-	// restoreSteps is the one text of how to put the originals back by hand,
-	// used when the automatic restore cannot.
-	// The command carries the owner's token inline, because the active gh
-	// account is not the owner, and the three original files by absolute path.
-	// The command stops unless the owner's token exists and `gh api user`
-	// prints the owner under it, so an ambient token or login can never
-	// authorize the write; it runs only if every file still has the digest it
-	// was downloaded with.
-	owner := p.Config.Owner()
-	manual := []string{"token=$(gh auth token --hostname " + ghHost + " --user " + owner + ") && [ -n \"$token\" ]",
-		"&& [ \"$(GH_TOKEN=\"$token\" gh api --hostname " + ghHost + " user --jq .login)\" = " + owner + " ]"}
-	var digests, shaChecks []string
+	// restoreSteps is the manual recovery text, used when the automatic restore
+	// cannot. It names the pinned release, the three originals by absolute path
+	// with their sha256, and the README section; it prints no command, so no
+	// credential is ever embedded in text. The README steps use gh release upload,
+	// which finds its target by tag, hence the "exactly one draft" step.
+	var originalsText []string
 	for _, f := range res.originals {
 		sum := sha256.Sum256(f.data)
-		digests = append(digests, hex.EncodeToString(sum[:])+"  "+f.name)
-		shaChecks = append(shaChecks, "&& [ \"$(shasum -a 256 '"+f.path+"' | cut -d' ' -f1)\" = "+hex.EncodeToString(sum[:])+" ]")
+		originalsText = append(originalsText, fmt.Sprintf("%s (sha256 %s)", f.path, hex.EncodeToString(sum[:])))
 	}
-	manual = append(manual, shaChecks...)
-	upload := "&& GH_TOKEN=\"$token\" gh release upload " + pl.tag
-	for _, f := range res.originals {
-		upload += " '" + f.path + "'"
-	}
-	manual = append(manual, upload+" --clobber --repo "+uploadRepo(pl))
-	restoreSteps := fmt.Sprintf("restore the originals (both darwin archives and %s, as downloaded into the work directory %s; their sha256 are %s) with `%s`, only while exactly one release carries the tag %s and it is the draft release %d, then run again",
-		pl.checksums, p.WorkDir, strings.Join(digests, ", "), strings.Join(manual, " "), pl.tag, res.ReleaseID)
+	restoreSteps := fmt.Sprintf("restore the originals on the pinned draft release %d (tag %s) by hand, only while it is a draft: the originals are %s; follow the \"Failure and recovery\" section of tools/sign-release/README.md (make sure exactly one draft carries the tag, upload the originals, check the remote digests), then run again",
+		res.ReleaseID, pl.tag, strings.Join(originalsText, ", "))
 	// From the start of the upload to the PATCH, a failure may leave the draft
 	// holding signed assets no attestation covers. restore puts the originals
 	// back and proves it; it never touches a release that is no longer a draft.
