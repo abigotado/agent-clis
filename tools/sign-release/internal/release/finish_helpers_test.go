@@ -285,7 +285,7 @@ func (p *pub) upload(argv []string) ([]byte, []byte, error, bool) {
 	if p.uploadErr != nil && !p.uploadApplied {
 		return nil, []byte("HTTP 422"), p.uploadErr, true
 	}
-	// argv: <gh> release upload <tag> <files>... --clobber --repo <repo>
+	// gh release upload <tag> <files>... --clobber --repo <repo>
 	for _, path := range argv[4 : len(argv)-3] {
 		data, err := os.ReadFile(path)
 		if err != nil {
