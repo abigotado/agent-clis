@@ -1137,10 +1137,10 @@ func TestFinishChecksTheReleaseJustBeforeThePatch(t *testing.T) {
 			}
 		}, StepPublish, "was replaced"},
 		{"immutable releases turned off", func(p *pub) {
-			p.immutableOutAt = map[int]string{2: `{"enabled":false}`}
+			p.immutableOutAt = map[int]string{2: `{"enabled":false}`, 3: `{"enabled":false}`}
 		}, StepImmutable, "immutable releases"},
 		{"immutable releases answer without enabled", func(p *pub) {
-			p.immutableOutAt = map[int]string{2: `{"message":"Forbidden"}`}
+			p.immutableOutAt = map[int]string{2: `{"message":"Forbidden"}`, 3: `{"message":"Forbidden"}`}
 		}, StepImmutable, "immutable releases"},
 	}
 	for _, tt := range tests {
@@ -1150,8 +1150,14 @@ func TestFinishChecksTheReleaseJustBeforeThePatch(t *testing.T) {
 			_, err := p.finish(goodAnswers)
 			wantRefusal(t, err, tt.step, tt.reason)
 			wantNoPatch(t, p)
-			if !strings.Contains(err.Error(), restoreNote) {
-				t.Fatalf("error %q lacks the restore note", err)
+			// Without the immutability guarantee nothing is uploaded again: the
+			// manual steps are printed instead.
+			want := restoreNote
+			if tt.step == StepImmutable {
+				want = "automatic restore failed"
+			}
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("error %q lacks %q", err, want)
 			}
 		})
 	}

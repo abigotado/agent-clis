@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/abigotado/agent-clis/tools/sign-release/internal/runner"
 )
@@ -101,8 +102,15 @@ func Finish(ctx context.Context, r runner.Runner, p Params, res Result, c Consol
 
 	// restoreSteps is the one text of how to put the originals back by hand,
 	// used when the automatic restore cannot.
-	restoreSteps := fmt.Sprintf("restore the originals from %s (both darwin archives and %s, as downloaded) with `gh release upload %s <files> --clobber --repo %s`, only while the release is still a draft, then run again",
-		p.WorkDir, pl.checksums, pl.tag, uploadRepo(pl))
+	// The command carries the owner's token inline, because the active gh
+	// account is not the owner, and the three original files by absolute path.
+	manual := []string{"GH_TOKEN=$(gh auth token --user " + strings.Split(pl.repo, "/")[0] + ") gh release upload " + pl.tag}
+	for _, f := range res.originals {
+		manual = append(manual, "'"+f.path+"'")
+	}
+	manual = append(manual, "--clobber --repo "+uploadRepo(pl))
+	restoreSteps := fmt.Sprintf("restore the originals (both darwin archives and %s, as downloaded from the work directory %s) with `%s`, only while the release is still a draft, then run again",
+		pl.checksums, p.WorkDir, strings.Join(manual, " "))
 	// From the start of the upload to the PATCH, a failure may leave the draft
 	// holding signed assets no attestation covers. restore puts the originals
 	// back and proves it; it never touches a release that is no longer a draft.
@@ -112,6 +120,8 @@ func Finish(ctx context.Context, r runner.Runner, p Params, res Result, c Consol
 		case rerr == nil:
 			say("restore: the original darwin assets are back on the draft release %d and their digests match", res.ReleaseID)
 			return fmt.Errorf("%w; the draft release %d was restored to the original darwin assets (digests verified), so a re-run can start from the beginning", cause, res.ReleaseID)
+		case errors.Is(rerr, errPublishedDuringRestore):
+			return fmt.Errorf("%w; release %d became public while the restore ran, so the originals may have replaced published assets: read the release with gh before doing anything else, and cut the next patch version", cause, res.ReleaseID)
 		case errors.Is(rerr, errPublished):
 			return fmt.Errorf("%w; release %d is no longer a draft, so nothing was restored: published assets cannot be changed, so cut the next patch version and never re-upload", cause, res.ReleaseID)
 		}
@@ -134,7 +144,13 @@ func Finish(ctx context.Context, r runner.Runner, p Params, res Result, c Consol
 		return Published{}, restore(err)
 	}
 	if err := checkIdentity(ctx, r, p.GH, pl, res.ReleaseID, "after the upload,"); err != nil {
-		return Published{}, restoreUnproven(err)
+		var ref *Refusal
+		if errors.As(err, &ref) {
+			return Published{}, restoreUnproven(err)
+		}
+		// A failed read proves nothing either way; the restore reads and
+		// checks the identity itself before it uploads.
+		return Published{}, restore(err)
 	}
 	rel, err := readRelease(ctx, r, p.GH, pl, res.ReleaseID, StepUpload)
 	if err != nil {

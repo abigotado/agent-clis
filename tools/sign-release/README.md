@@ -28,7 +28,7 @@ release refuses at once.
   The only programs it starts are `gh`, `/usr/bin/codesign` and
   `/usr/bin/xcrun`, the last only as `xcrun notarytool history`, `submit` and
   `log`.
-- It never handles a key file, a password, a token or a passphrase. `codesign`
+- It never handles a key file, a password or a passphrase, and its only token is the owner's gh token, kept in the environment of its gh commands. `codesign`
   finds the identity in the login keychain and macOS asks you for access.
   `notarytool` gets only `--keychain-profile <name>` and reads the stored
   credential itself; no other credential flag is ever passed.
@@ -58,7 +58,8 @@ but does not claim protection against such a process.
   stay another one (`abigotado-niko`) for the whole run: there is no
   `gh auth switch`. It asks gh for the owner's stored token with
   `gh auth token --hostname github.com --user <owner>` and hands it to its own
-  gh commands only as `GH_TOKEN` in their environment. The token is never in an
+  gh commands only as `GH_TOKEN` in their environment (`codesign` and `xcrun`
+  never get it). The token is never in an
   argument, in stdout or stderr, in the work directory or in an error message,
   and the run refuses unless `gh api user --jq .login` prints the owner under
   that token. If the owner is not logged in, the tool says to run

@@ -18,6 +18,10 @@ const restoreTimeout = 10 * time.Minute
 // restored: a published release is immutable and the tool does not touch it.
 var errPublished = errors.New("the release is not a draft")
 
+// errPublishedDuringRestore reports a release that became public after the
+// restore upload began, so published assets may have been replaced.
+var errPublishedDuringRestore = errors.New("the release became public while the originals were being restored")
+
 // restoreDraft puts the downloaded originals (both darwin archives and the
 // checksums file) back on the draft with --clobber and then proves it: the
 // release is read by ID and each darwin asset must carry the digest of its
@@ -38,6 +42,12 @@ func restoreDraft(ctx context.Context, r runner.Runner, gh string, pl plan, res 
 	if !rel.Draft {
 		return errPublished
 	}
+	// gh uploads with no draft-only precondition, so the restore runs only while
+	// the repository's immutability guarantee holds: with it off, a release made
+	// public between this check and the upload could be changed.
+	if err := checkImmutable(ctx, r, gh, pl); err != nil {
+		return err
+	}
 	if err := checkIdentity(ctx, r, gh, pl, res.ReleaseID, "before the restore,"); err != nil {
 		return err
 	}
@@ -55,7 +65,7 @@ func restoreDraft(ctx context.Context, r runner.Runner, gh string, pl plan, res 
 		return err
 	}
 	if !rel.Draft {
-		return errPublished
+		return errPublishedDuringRestore
 	}
 	return checkAssetSet(ctx, r, gh, pl, res.limits, StepRestore, rel, res.AssetIDs, res.originals)
 }

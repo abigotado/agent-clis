@@ -38,8 +38,13 @@ func TestMainKeepsTheOwnerTokenInTheChildEnvironmentOnly(t *testing.T) {
 		t.Fatalf("Main() = %d, want %d (the fake stops the run at the release lookup)", code, ExitFailure)
 	}
 
-	if len(h.envs) != 2 {
-		t.Fatalf("%d runners built, want the token lookup and the run", len(h.envs))
+	if len(h.envs) != 3 {
+		t.Fatalf("%d runners built, want the token lookup, gh and codesign with xcrun", len(h.envs))
+	}
+	for _, kv := range h.envs[2] {
+		if strings.HasPrefix(kv, "GH_TOKEN=") || strings.Contains(kv, testOwnerToken) {
+			t.Errorf("the codesign and xcrun runner holds %q", kv)
+		}
 	}
 	for _, kv := range h.envs[0] {
 		if strings.HasPrefix(kv, "GH_TOKEN=") || strings.Contains(kv, testOwnerToken) {
@@ -58,7 +63,7 @@ func TestMainKeepsTheOwnerTokenInTheChildEnvironmentOnly(t *testing.T) {
 	if holders != 1 {
 		t.Fatalf("%d variables of the run's runner hold the token, want exactly GH_TOKEN", holders)
 	}
-	if !slices.Equal(h.programs[0], []string{testGH}) {
+	if !slices.Equal(h.programs[0], []string{testGH}) || !slices.Equal(h.programs[1], []string{testGH}) {
 		t.Errorf("the token lookup runner may start %q, want only gh", h.programs[0])
 	}
 

@@ -123,6 +123,14 @@ func TestFinishNamesTheManualRecoveryWhenTheRestoreFails(t *testing.T) {
 				t.Fatal("Finish() error = nil")
 			}
 			work := p.s.params.WorkDir
+			for _, name := range []string{p.s.checksum, p.s.darwin[0], p.s.darwin[1]} {
+				if want := "'" + filepath.Join(work, name) + "'"; !strings.Contains(err.Error(), want) {
+					t.Fatalf("error %q lacks the original %s", err, want)
+				}
+			}
+			if want := "`GH_TOKEN=$(gh auth token --user abigotado) gh"; !strings.Contains(err.Error(), want+" release upload "+testTag+" '") {
+				t.Fatalf("error %q lacks the owner-token command %q", err, want)
+			}
 			for _, want := range []string{"automatic restore failed", "no attestation covers", work, p.s.checksum, "--clobber", "re-run will refuse", "release upload " + testTag, "--repo github.com/" + testRepo, "only while the release is still a draft"} {
 				if !strings.Contains(err.Error(), want) {
 					t.Fatalf("error %q lacks %q", err, want)

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -61,6 +62,8 @@ func apiArgv(gh, path string, flags ...string) []string {
 	return append(argv, path)
 }
 
+var loginPattern = regexp.MustCompile(`^[A-Za-z0-9-]{1,39}$`)
+
 // checkLogin requires the token the gh commands run under to belong to owner.
 // A token of another account would answer 404 for a repository it cannot see,
 // or worse act as the wrong user, so nothing that needs the owner runs before
@@ -74,6 +77,10 @@ func checkLogin(ctx context.Context, r runner.Runner, gh, owner string) error {
 		return fmt.Errorf("read the gh login: %w", err)
 	}
 	if got := strings.TrimSuffix(string(stdout), "\n"); got != owner {
+		// Only a plain login is echoed; anything else could carry a secret.
+		if !loginPattern.MatchString(got) {
+			got = "(not a login)"
+		}
 		return refuse(StepPreflight, "the gh token belongs to the login %s, want the repository owner %s", strconv.Quote(got), strconv.Quote(owner))
 	}
 	return nil

@@ -7,6 +7,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -194,14 +195,19 @@ func run(ctx context.Context, d Deps, cliName, version string, say func(string, 
 		return err
 	}
 	say("gh: using the stored token of %s through the child environment; the active gh account is not read or changed", owner)
-	// The stdout bound is the archive bound: gh prints a whole archive. xcrun is
-	// only ever started as `xcrun notarytool`, with the same minimal environment
-	// plus the token; notarytool reads its credentials from its own keychain
-	// profile.
-	r, err := d.NewRunner(limits.MaxArchive, append(slices.Clone(minimal), "GH_TOKEN="+token), gh, release.CodesignPath, release.XcrunPath)
+	// The stdout bound is the archive bound: gh prints a whole archive. gh gets
+	// the token; codesign and xcrun, which is only ever started as `xcrun
+	// notarytool`, get the minimal environment without it and read their
+	// credentials from the keychain.
+	ghRunner, err := d.NewRunner(limits.MaxArchive, append(slices.Clone(minimal), "GH_TOKEN="+token), gh)
 	if err != nil {
-		return fmt.Errorf("build the runner: %w", err)
+		return fmt.Errorf("build the gh runner: %w", err)
 	}
+	toolRunner, err := d.NewRunner(limits.MaxArchive, minimal, release.CodesignPath, release.XcrunPath)
+	if err != nil {
+		return fmt.Errorf("build the codesign and xcrun runner: %w", err)
+	}
+	r := routedRunner{gh: gh, ghRunner: redactingRunner{next: ghRunner, token: token}, toolRunner: toolRunner}
 	dir, err := d.MkWorkDir()
 	if err != nil {
 		return fmt.Errorf("create the work directory: %w", err)
@@ -226,6 +232,33 @@ func run(ctx context.Context, d Deps, cliName, version string, say func(string, 
 		say("  %s  %s", a.SHA256, a.Name)
 	}
 	return nil
+}
+
+// routedRunner sends gh commands to the runner that holds the token and every
+// other command to the one that does not.
+type routedRunner struct {
+	gh                   string
+	ghRunner, toolRunner runner.Runner
+}
+
+func (r routedRunner) Run(ctx context.Context, argv []string, stdin []byte) ([]byte, []byte, error) {
+	if len(argv) > 0 && argv[0] == r.gh {
+		return r.ghRunner.Run(ctx, argv, stdin)
+	}
+	return r.toolRunner.Run(ctx, argv, stdin)
+}
+
+// redactingRunner removes the token from what a gh command printed on stderr,
+// which refusals quote, so a diagnostic that echoes the credential cannot reach
+// the operator's terminal or a log.
+type redactingRunner struct {
+	next  runner.Runner
+	token string
+}
+
+func (r redactingRunner) Run(ctx context.Context, argv []string, stdin []byte) ([]byte, []byte, error) {
+	stdout, stderr, err := r.next.Run(ctx, argv, stdin)
+	return stdout, bytes.ReplaceAll(stderr, []byte(r.token), []byte("[redacted]")), err
 }
 
 // tokenPattern is the shape of every GitHub token gh prints: letters, digits,

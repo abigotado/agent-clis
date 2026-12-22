@@ -201,9 +201,13 @@ func TestMainBuildsTheRunnerFromMinimalEnv(t *testing.T) {
 	if code := h.run(); code != ExitFailure {
 		t.Fatalf("Main() = %d, want %d (the fake runner stops the run)", code, ExitFailure)
 	}
-	want := append(runner.MinimalEnv(h.environ, h.home), "GH_TOKEN="+testOwnerToken)
-	if !slices.Equal(h.gotEnv, want) {
-		t.Fatalf("runner env = %q, want MinimalEnv of the parent plus the owner token = %q", h.gotEnv, want)
+	minimal := runner.MinimalEnv(h.environ, h.home)
+	if !slices.Equal(h.gotEnv, minimal) {
+		t.Fatalf("runner env = %q, want MinimalEnv of the parent = %q", h.gotEnv, minimal)
+	}
+	// The token lookup runner and the run's gh runner differ only by the token.
+	if want := append(slices.Clone(minimal), "GH_TOKEN="+testOwnerToken); !slices.Equal(h.envs[1], want) {
+		t.Fatalf("gh runner env = %q, want %q", h.envs[1], want)
 	}
 	if !slices.Contains(h.gotEnv, "HOME=/Users/account") {
 		t.Fatalf("runner env %q lacks HOME from the account lookup", h.gotEnv)
@@ -447,14 +451,14 @@ func TestMainLocksBeforeAnyGHCall(t *testing.T) {
 func TestMainBuildsTheRunnerForGHCodesignAndXcrunOnly(t *testing.T) {
 	h := newHarness(t, "youtrack-agent-cli", "0.13.0")
 	h.run()
-	if want := []string{testGH, "/usr/bin/codesign", "/usr/bin/xcrun"}; !slices.Equal(h.gotPrograms, want) {
-		t.Fatalf("programs = %q, want %q", h.gotPrograms, want)
+	if want := [][]string{{testGH}, {testGH}, {"/usr/bin/codesign", "/usr/bin/xcrun"}}; !slices.EqualFunc(h.programs, want, slices.Equal[[]string]) {
+		t.Fatalf("programs per runner = %q, want %q", h.programs, want)
 	}
 	if h.gotMax < release.DefaultLimits().MaxArchive {
 		t.Fatalf("stdout bound %d is under the archive bound %d", h.gotMax, release.DefaultLimits().MaxArchive)
 	}
-	if h.lookups != 1 || h.symlinks != 1 || h.runners != 2 || h.workdirs != 1 {
-		t.Fatalf("lookups=%d symlinks=%d runners=%d workdirs=%d, want one each and two runners (token lookup, then the run)", h.lookups, h.symlinks, h.runners, h.workdirs)
+	if h.lookups != 1 || h.symlinks != 1 || h.runners != 3 || h.workdirs != 1 {
+		t.Fatalf("lookups=%d symlinks=%d runners=%d workdirs=%d, want one each and three runners (token lookup, gh, codesign and xcrun)", h.lookups, h.symlinks, h.runners, h.workdirs)
 	}
 }
 
