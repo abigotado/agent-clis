@@ -52,10 +52,21 @@ but does not claim protection against such a process.
 - macOS with the `Developer ID Application` identity in the login keychain.
   `cert_sha1` in `config.json` must hold the 40-hex SHA-1 of that certificate;
   the tool refuses to start while it is empty or malformed.
-- `gh` logged in to `github.com` through its own stored login
-  (`gh auth login`). The tool starts `gh` with a minimal environment: `PATH`,
+- `gh` logged in to `github.com` as the repository owner (`abigotado`,
+  the part of `repository` before the slash) through `gh auth login`. The tool
+  never reads or changes which gh account is active, so the active account can
+  stay another one (`abigotado-niko`) for the whole run: there is no
+  `gh auth switch`. It asks gh for the owner's stored token with
+  `gh auth token --hostname github.com --user <owner>` and hands it to its own
+  gh commands only as `GH_TOKEN` in their environment. The token is never in an
+  argument, in stdout or stderr, in the work directory or in an error message,
+  and the run refuses unless `gh api user --jq .login` prints the owner under
+  that token. If the owner is not logged in, the tool says to run
+  `gh auth login` as the owner and stops before any other command.
+  The tool starts `gh` with a minimal environment: `PATH`,
   `TMPDIR`, `USER`, the locale, and a `HOME` taken from the account database
-  (not from the `HOME` variable). `GH_TOKEN`, `GITHUB_TOKEN`, `GH_HOST`,
+  (not from the `HOME` variable). A `GH_TOKEN` or `GITHUB_TOKEN` in your own
+  environment, `GH_HOST`,
   `GH_REPO`, `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, proxy variables and the rest are
   ignored on purpose, so nothing in the environment can redirect a call,
   replace the login or point `gh` at another configuration. If
@@ -64,6 +75,9 @@ but does not claim protection against such a process.
   used. A network that needs a proxy therefore fails closed.
   `gh`'s own config file (for example `http_unix_socket`) is trusted: whoever
   can write it controls where `gh` sends its requests.
+- A controlling terminal. The two typed-tag confirmations read from `/dev/tty`,
+  never from stdin, and the tool refuses to start without one (no `ssh` without
+  a tty, no detached run, no CI).
 - A notarytool keychain profile whose name is `notary_profile` in
   `config.json` (`agent-clis-notary`), created once as described in
   [One-time notarization setup](#one-time-notarization-setup). The tool refuses
@@ -124,9 +138,11 @@ refusal that names the step; nothing is published after one.
 1. **Checks before any command.** The configuration parses, the CLI is ready
    to sign (certificate hash set) and to notarize (`notary_profile` set), and
    the version is a plain semantic version. The whole-run lock for the
-   repository and tag is taken. Then the account's home is looked up, `gh` is
-   located on `PATH` once and its symbolic links are resolved, `gh auth status
-   --hostname github.com` must pass, and `xcrun notarytool history
+   repository and tag is taken and the controlling terminal is opened (a run
+   without one refuses here). Then the account's home is looked up, `gh` is
+   located on `PATH` once and its symbolic links are resolved, `gh auth token
+   --user <owner>` must return the owner's token, `gh api user --jq .login` under
+   it must print the owner, and `xcrun notarytool history
    --keychain-profile <profile> --output-format json` must exit 0 and print a
    JSON object with a `history` list, which proves the profile exists and Apple
    accepts its credential before anything is downloaded or signed.
@@ -187,7 +203,11 @@ refusal that names the step; nothing is published after one.
     names and entries, USTAR, uid and gid 0, mtime equal to the tagged commit's
     committer date, modes 0755 for the binary and 0644 for the rest, a fixed
     gzip header) with a new `checksums-darwin.txt`.
-12. **First confirmation.** Type the tag. The answer must match exactly.
+12. **First confirmation.** Type the tag. The answer must match exactly. Before
+    each question the tool discards everything already waiting on the
+    terminal, so a key pressed over a Keychain dialog or a command typed into
+    the same pane is never taken as an answer; only what you type after the
+    question appears counts.
 13. **Upload.** The releases are listed: exactly one has the tag and it is the
     pinned release, still a draft. Each file in `signed/` is read again and must
     equal the bytes built and verified. Then `gh release upload <tag> <files>
@@ -207,8 +227,9 @@ refusal that names the step; nothing is published after one.
     the tag is unchanged, the assets and digests are unchanged and the tag still
     points at the commit.
 
-Each prompt takes up to three answers; a wrong one asks again, and the third
-wrong answer refuses. Ctrl-C takes effect only after you press Enter, because
+Each prompt takes up to three answers, each read from the terminal after
+discarding pending input; a wrong one asks again, and the third wrong answer
+refuses. Ctrl-C takes effect only after you press Enter, because
 the tool is waiting for a line.
 
 ## The work directory
@@ -229,8 +250,9 @@ those directories may grant another user write access. The operator controls
 this, and `ls -led <dir>` shows a directory's own ACL.
 
 Keep it until the release is published and re-read successfully. After a
-failure that left the draft changed it holds the originals needed to restore
-the draft, so keep it until that is done. Delete it afterwards.
+failure that left the draft changed it holds the originals the tool restores
+from (and the ones the manual recovery below needs), so keep it until the
+draft is restored. Delete it afterwards.
 
 ## Failure and recovery
 
@@ -245,10 +267,21 @@ the draft, so keep it until that is done. Delete it afterwards.
   timeout Apple may still be processing it, and
   `xcrun notarytool history --keychain-profile agent-clis-notary` lists it.
   Fix the cause and run again.
-- **After the upload, before the publish (steps 13 to 15).** The draft may now
-  carry signed darwin assets that no attestation covers, and a re-run refuses
-  such a draft. The error names the work directory. Restore the originals, then
-  run again:
+- **After the upload, before the publish (steps 13 to 16).** The draft may now
+  carry signed darwin assets that no attestation covers. The tool restores it
+  by itself: it re-uploads the downloaded originals (both darwin archives and
+  `checksums-darwin.txt`, from the top of the work directory, not `signed/`)
+  with `--clobber`, then reads the release by ID and requires every darwin
+  asset's digest to equal its original and the Linux assets to be untouched. A
+  declined second confirmation, a failed check, a tag that moved and a failed
+  PATCH that left a draft all end this way, and the error says the draft was
+  restored and verified; then run again. It restores only a release that is
+  still a draft and the one pinned release carrying the tag, and it never
+  touches a published release (the error says nothing was restored). It does
+  not guess which release took the files after an identity failure.
+
+  If the restore itself fails, the error says so and prints the manual steps;
+  run them, then run the tool again:
 
   ```bash
   gh release upload youtrack-agent-cli/v0.13.0 \
@@ -258,16 +291,17 @@ the draft, so keep it until that is done. Delete it afterwards.
     --clobber --repo github.com/abigotado/agent-clis
   ```
 
-  These are the downloaded originals at the top of the work directory, not the
-  files in `signed/`. If the refusal says it is not proven that the pinned
-  release took the files (a second release with the tag appeared, or the pinned
-  one was replaced), list the releases of the tag with their IDs and restore
-  the originals on every draft that carries signed assets. `--clobber` deletes an existing asset before it uploads,
-  which is acceptable only on a draft.
+  Run it as the repository owner (`GH_TOKEN=$(gh auth token --user abigotado) gh
+  ...`, inline, no `export`). If the refusal says it is not proven that the
+  pinned release took the files (a second release with the tag appeared, or the
+  pinned one was replaced), nothing was restored automatically: list the
+  releases of the tag with their IDs and restore the originals on every draft
+  that carries signed assets. `--clobber` deletes an existing asset before it
+  uploads, which is acceptable only on a draft.
 - **The PATCH fails.** The release may or may not be public. Read it before
   anything else: `gh api --hostname github.com repos/abigotado/agent-clis/releases/<id>`.
-  If it is still a draft, restore the originals as above; if it is published,
-  do not touch it. Never repeat the PATCH blindly.
+  If it is still a draft the tool has already restored it (see above); if it is
+  published, do not touch it. Never repeat the PATCH blindly.
 - **The read after the publish fails.** The release is probably public.
   Read release `<id>` with `gh` before doing anything else.
 - **A check after the publish fails.** The release is public and immutable, and

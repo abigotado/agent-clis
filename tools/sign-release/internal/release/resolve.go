@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/abigotado/agent-clis/tools/sign-release/internal/runner"
 )
@@ -59,11 +61,20 @@ func apiArgv(gh, path string, flags ...string) []string {
 	return append(argv, path)
 }
 
-func ghAuthStatus(ctx context.Context, r runner.Runner, gh string) error {
-	// gh auth status takes no --repo; the host is pinned so a saved default
-	// host cannot answer for github.com.
-	if _, _, err := r.Run(ctx, []string{gh, "auth", "status", "--hostname", ghHost}, nil); err != nil {
-		return fmt.Errorf("gh auth status: %w", err)
+// checkLogin requires the token the gh commands run under to belong to owner.
+// A token of another account would answer 404 for a repository it cannot see,
+// or worse act as the wrong user, so nothing that needs the owner runs before
+// this passes. The login is read with --jq so only the name is printed.
+func checkLogin(ctx context.Context, r runner.Runner, gh, owner string) error {
+	stdout, _, err := r.Run(ctx, apiArgv(gh, "user", "--jq", ".login"), nil)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return fmt.Errorf("read the gh login: %w", ctxErr)
+		}
+		return fmt.Errorf("read the gh login: %w", err)
+	}
+	if got := strings.TrimSuffix(string(stdout), "\n"); got != owner {
+		return refuse(StepPreflight, "the gh token belongs to the login %s, want the repository owner %s", strconv.Quote(got), strconv.Quote(owner))
 	}
 	return nil
 }

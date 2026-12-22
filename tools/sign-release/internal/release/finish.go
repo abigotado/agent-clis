@@ -13,8 +13,8 @@ import (
 
 // Console is the operator's terminal.
 type Console struct {
-	// In supplies the answers to the two tag prompts.
-	In io.Reader
+	// Term is the controlling terminal the two tag prompts read from.
+	Term Terminal
 	// Out receives the prompts and one line per step; it is stderr.
 	Out io.Writer
 }
@@ -45,7 +45,7 @@ func Finish(ctx context.Context, r runner.Runner, p Params, res Result, c Consol
 	if pl.tag == "" || res.Tag != pl.tag || res.ReleaseID <= 0 || !commitPattern.MatchString(res.Commit) {
 		return Published{}, refuse(StepPreflight, "the result was not produced by Run")
 	}
-	if c.In == nil || c.Out == nil {
+	if c.Term == nil || c.Out == nil {
 		return Published{}, refuse(StepPreflight, "the console has no input or output")
 	}
 	say := func(format string, args ...any) {
@@ -53,7 +53,7 @@ func Finish(ctx context.Context, r runner.Runner, p Params, res Result, c Consol
 		// the upload and the publish.
 		_, _ = fmt.Fprintf(c.Out, format+"\n", args...)
 	}
-	ask := newPrompter(c.In, c.Out)
+	ask := newPrompter(c.Term, c.Out)
 
 	// Fail before the first Keychain prompt if the repository cannot publish
 	// an immutable release.
@@ -99,17 +99,27 @@ func Finish(ctx context.Context, r runner.Runner, p Params, res Result, c Consol
 		return Published{}, err
 	}
 
-	// restoreSteps is the one text of how to put the originals back; the notes
-	// below share it so they cannot drift.
-	restoreSteps := fmt.Sprintf("restore the originals from %s (both darwin archives and %s, as downloaded) with `gh release upload %s <files> --clobber --repo %s`, then run again",
+	// restoreSteps is the one text of how to put the originals back by hand,
+	// used when the automatic restore cannot.
+	restoreSteps := fmt.Sprintf("restore the originals from %s (both darwin archives and %s, as downloaded) with `gh release upload %s <files> --clobber --repo %s`, only while the release is still a draft, then run again",
 		p.WorkDir, pl.checksums, pl.tag, uploadRepo(pl))
 	// From the start of the upload to the PATCH, a failure may leave the draft
-	// holding signed assets no attestation covers.
-	restore := func(err error) error {
-		return fmt.Errorf("%w; the upload may have changed the draft release %d: if it now carries signed darwin assets that no attestation covers, a re-run will refuse it, and then %s",
-			err, res.ReleaseID, restoreSteps)
+	// holding signed assets no attestation covers. restore puts the originals
+	// back and proves it; it never touches a release that is no longer a draft.
+	restore := func(cause error) error {
+		rerr := restoreDraft(ctx, r, p.GH, pl, res)
+		switch {
+		case rerr == nil:
+			say("restore: the original darwin assets are back on the draft release %d and their digests match", res.ReleaseID)
+			return fmt.Errorf("%w; the draft release %d was restored to the original darwin assets (digests verified), so a re-run can start from the beginning", cause, res.ReleaseID)
+		case errors.Is(rerr, errPublished):
+			return fmt.Errorf("%w; release %d is no longer a draft, so nothing was restored: published assets cannot be changed, so cut the next patch version and never re-upload", cause, res.ReleaseID)
+		}
+		return fmt.Errorf("%w; the automatic restore failed (%v); the upload may have changed the draft release %d: if it now carries signed darwin assets that no attestation covers, a re-run will refuse it, and then %s",
+			cause, rerr, res.ReleaseID, restoreSteps)
 	}
-	// After an identity failure it is not proven which release took the files.
+	// After an identity failure it is not proven which release took the files,
+	// so nothing is restored automatically.
 	restoreUnproven := func(err error) error {
 		return fmt.Errorf("%w; gh uploads to the release it finds for the tag, so it is not proven that release %d took the files: list the releases of %s and, for each draft that carries signed darwin assets (a re-run will refuse it), %s",
 			err, res.ReleaseID, pl.tag, restoreSteps)
@@ -166,7 +176,7 @@ func Finish(ctx context.Context, r runner.Runner, p Params, res Result, c Consol
 		return Published{}, restore(err)
 	}
 	if err := publish(ctx, r, p.GH, pl, res.ReleaseID); err != nil {
-		return Published{}, fmt.Errorf("%w; if it is still a draft, %s", err, restoreSteps)
+		return Published{}, restore(err)
 	}
 
 	// After the PATCH the release may be public. A check that ran and failed

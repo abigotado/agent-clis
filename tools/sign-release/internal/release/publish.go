@@ -52,32 +52,47 @@ func checkImmutable(ctx context.Context, r runner.Runner, gh string, pl plan) er
 	return nil
 }
 
-// prompter asks the operator to type the tag. It owns one buffered reader for
-// the whole run, so the second answer is not swallowed by the first read.
+// Terminal is the operator's controlling terminal. Read returns what the
+// operator typed, one line per call as a terminal delivers it; Flush discards
+// every byte typed but not yet read.
+type Terminal interface {
+	io.Reader
+	Flush() error
+}
+
+// prompter asks the operator to type the tag on the terminal. Input that was
+// already waiting when a question appears (a key pressed over a Keychain
+// dialog, a command typed into the same pane) is discarded first, so only what
+// is typed after the question counts as an answer.
 type prompter struct {
-	in  *bufio.Reader
-	out io.Writer
+	term Terminal
+	out  io.Writer
 }
 
 const maxAnswer = 1024
 
-func newPrompter(in io.Reader, out io.Writer) *prompter {
-	return &prompter{in: bufio.NewReaderSize(in, maxAnswer), out: out}
+func newPrompter(term Terminal, out io.Writer) *prompter {
+	return &prompter{term: term, out: out}
 }
 
 // maxTries bounds how often one prompt is repeated after a wrong answer.
 const maxTries = 3
 
-// confirm prints question and requires the answer to equal tag exactly, with
-// no trimming but the line end. A wrong answer asks again, up to maxTries
-// answers in all; running out of input or an answer longer than the line
-// bound refuses at once.
+// confirm flushes the pending input, prints question and requires the answer to
+// equal tag exactly, with no trimming but the line end. A wrong answer asks
+// again (after another flush), up to maxTries answers in all; running out of
+// input or an answer longer than the line bound refuses at once.
 func (p *prompter) confirm(question, tag string) error {
 	for try := 1; ; try++ {
+		if err := p.term.Flush(); err != nil {
+			return fmt.Errorf("discard the pending terminal input: %w", err)
+		}
 		if _, err := io.WriteString(p.out, question); err != nil {
 			return fmt.Errorf("write the prompt: %w", err)
 		}
-		line, err := p.in.ReadSlice('\n')
+		// A new reader per question: nothing read ahead of an earlier answer
+		// can survive into this one.
+		line, err := bufio.NewReaderSize(p.term, maxAnswer).ReadSlice('\n')
 		switch {
 		case errors.Is(err, bufio.ErrBufferFull):
 			return refuse(StepConfirm, "the answer is longer than %d bytes", maxAnswer)

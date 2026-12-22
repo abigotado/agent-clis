@@ -97,7 +97,7 @@ func runCommands(s *scenario) [][]string {
 		}
 	}
 	return [][]string{
-		{testGH, "auth", "status", "--hostname", "github.com"},
+		loginCommand(),
 		{XcrunPath, "notarytool", "history", "--keychain-profile", "agent-clis-notary", "--output-format", "json"},
 		{testGH, "api", "--hostname", "github.com", "--paginate", "repos/abigotado/agent-clis/releases"},
 		download("checksums-darwin.txt"),
@@ -159,7 +159,7 @@ func TestRunPinsRepositoryAndNeverExecutesFiles(t *testing.T) {
 		if host < 0 || host+1 >= len(argv) || argv[host+1] != "github.com" {
 			t.Errorf("command %q does not pin --hostname github.com", argv)
 		}
-		pinned := slices.Equal(argv[1:3], []string{"auth", "status"}) ||
+		pinned := slices.Equal(argv, loginCommand()) ||
 			strings.HasPrefix(argv[len(argv)-1], "repos/"+testRepo+"/") ||
 			slices.Contains(argv, "--repo") && argv[slices.Index(argv, "--repo")+1] == testRepo
 		if !pinned {
@@ -484,7 +484,7 @@ func TestRunStopsWhenGHIsNotAuthenticated(t *testing.T) {
 		t.Fatalf("error = %v, want the gh exit error", err)
 	}
 	if len(s.calls) != 1 {
-		t.Fatalf("%d commands ran after a failed gh auth status, want only that one: %q", len(s.calls), s.calls)
+		t.Fatalf("%d commands ran after a failed gh login check, want only that one: %q", len(s.calls), s.calls)
 	}
 }
 
@@ -640,5 +640,20 @@ func TestPreflightRefusesAHandBuiltConfig(t *testing.T) {
 				t.Fatalf("runner got commands from an invalid config: %q", s.calls)
 			}
 		})
+	}
+}
+
+// TestRunRefusesAGHTokenOfAnotherAccount shows nothing but the login check runs
+// when the token belongs to someone other than the repository owner, and that
+// the refusal names both logins.
+func TestRunRefusesAGHTokenOfAnotherAccount(t *testing.T) {
+	for _, login := range []string{"abigotado-niko\n", "", "Abigotado\n", "abigotado\r\n", "abigotado\nabigotado\n"} {
+		s := newScenario(t)
+		s.loginOut = login
+		_, err := s.run()
+		wantRefusal(t, err, StepPreflight, "want the repository owner")
+		if len(s.calls) != 1 || !slices.Equal(s.calls[0], loginCommand()) {
+			t.Fatalf("login %q: commands = %q, want only the login check", login, s.calls)
+		}
 	}
 }

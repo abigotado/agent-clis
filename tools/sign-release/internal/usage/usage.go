@@ -9,11 +9,12 @@ func Text() string {
 Signs the darwin archives of a draft release, uploads them and publishes it.
 Run it from tools/sign-release, its own module: GOWORK=off go run . <cli> <version>
 
-gh must be logged in through its own stored login (gh auth login).
+gh must hold a stored login for the repository owner (gh auth login). The tool
+reads that account's token with gh auth token --user <owner> and gives it to its
+own gh commands as GH_TOKEN; it never reads or changes the active gh account.
 GH_TOKEN, GH_HOST, GITHUB_TOKEN, GH_CONFIG_DIR, XDG_CONFIG_HOME and proxy
-variables are ignored on purpose: the tool starts gh with a minimal
-environment and the account's own home directory, so only gh's default login
-and config under that home are used.
+variables in your environment are ignored on purpose: the tool starts gh with a
+minimal environment and the account's own home directory.
 
 The signed binaries are notarized with xcrun notarytool before the upload,
 using only the keychain profile named by notary_profile in config.json. The
@@ -22,6 +23,8 @@ the tool never takes a key, password or token.
 
 The operator answers one Keychain prompt per binary: choose Allow, never
 Always Allow. The operator also types the release tag twice, once before the
-upload and once before the publish.
+upload and once before the publish. Both answers are read from the controlling
+terminal (/dev/tty) after discarding pending input; without one the tool
+refuses. If the publish does not happen, the originals are restored on the draft.
 `
 }

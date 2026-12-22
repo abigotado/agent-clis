@@ -107,7 +107,7 @@ func TestRunRefusesABrokenNotaryProfileBeforeAnyDownload(t *testing.T) {
 			s.historyOut, s.historyErr = tc.out, tc.err
 			_, err := s.run()
 			tc.check(t, err)
-			want := [][]string{{testGH, "auth", "status", "--hostname", "github.com"}, notaryHistoryCommand()}
+			want := [][]string{loginCommand(), notaryHistoryCommand()}
 			if !slices.EqualFunc(s.calls, want, slices.Equal[[]string]) {
 				t.Fatalf("commands = %q, want only the gh login check and the history preflight", s.calls)
 			}

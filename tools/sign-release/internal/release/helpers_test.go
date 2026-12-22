@@ -41,6 +41,13 @@ func notaryHistoryCommand() []string {
 	return []string{XcrunPath, "notarytool", "history", "--keychain-profile", testNotaryProfile, "--output-format", "json"}
 }
 
+const testOwner = "abigotado"
+
+// loginCommand is the check that the gh token belongs to the repository owner.
+func loginCommand() []string {
+	return []string{testGH, "api", "--hostname", "github.com", "--jq", ".login", "user"}
+}
+
 var testCommit = strings.Repeat("a", 40)
 
 // testConfig parses the real config.json, so the asset names the tests use are
@@ -146,6 +153,7 @@ type scenario struct {
 	verifyErr  map[string]error
 	listErr    error
 	authErr    error
+	loginOut   string
 	onVerify   func() // called when a verify command arrives
 	calls      [][]string
 	// ctxs holds the context of each recorded command, by index of calls.
@@ -227,6 +235,7 @@ func newScenario(t *testing.T) *scenario {
 		verifyOut:  map[string]string{},
 		verifyErr:  map[string]error{},
 		historyOut: `{"history":[]}`,
+		loginOut:   testOwner + "\n",
 		params: Params{
 			Config: cfg, CLI: testCLI, Version: testVersion, GH: testGH, WorkDir: newWorkDir(t),
 			Limits: Limits{MaxArchive: 1 << 20, MaxChecksums: 4096, MaxEntry: 1 << 20, MaxExtracted: 4 << 20},
@@ -347,8 +356,8 @@ func (s *scenario) Run(ctx context.Context, argv []string, stdin []byte) ([]byte
 		return fail()
 	}
 	switch {
-	case slices.Equal(argv[1:], []string{"auth", "status", "--hostname", "github.com"}):
-		return nil, nil, s.authErr
+	case slices.Equal(argv[1:], loginCommand()[1:]):
+		return []byte(s.loginOut), nil, s.authErr
 	case slices.Equal(argv[1:], []string{"api", "--hostname", "github.com", "--paginate", "repos/" + testRepo + "/releases"}):
 		if s.listErr != nil {
 			return nil, nil, s.listErr

@@ -448,3 +448,17 @@ func TestReadyToSignAndReadyToNotarizeAreIndependent(t *testing.T) {
 		})
 	}
 }
+
+func TestOwnerIsTheRepositoryOwner(t *testing.T) {
+	tests := []struct{ repo, want string }{
+		{"abigotado/agent-clis", "abigotado"},
+		{"bangr-inc/core", "bangr-inc"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.repo, func(t *testing.T) {
+			if got := (Config{Repository: tt.repo}).Owner(); got != tt.want {
+				t.Fatalf("Owner() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

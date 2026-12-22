@@ -23,6 +23,7 @@ const (
 	StepUpload    Step = "upload"
 	StepTag       Step = "tag"
 	StepPublish   Step = "publish"
+	StepRestore   Step = "restore"
 )
 
 // Refusal reports input the tool will not sign: the release, an asset, an

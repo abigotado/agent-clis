@@ -450,7 +450,7 @@ func (p *pub) releaseJSON() string {
 
 func (p *pub) console(input string) (Console, *bytes.Buffer) {
 	var out bytes.Buffer
-	return Console{In: strings.NewReader(input), Out: &out}, &out
+	return Console{Term: termFor(input), Out: &out}, &out
 }
 
 const goodAnswers = testTag + "\n" + testTag + "\n"

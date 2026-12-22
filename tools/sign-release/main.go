@@ -15,6 +15,7 @@ import (
 
 	"github.com/abigotado/agent-clis/tools/sign-release/internal/app"
 	"github.com/abigotado/agent-clis/tools/sign-release/internal/runner"
+	"github.com/abigotado/agent-clis/tools/sign-release/internal/tty"
 )
 
 func main() {
@@ -45,8 +46,14 @@ func main() {
 			return r, nil
 		},
 		MkWorkDir: seams.MkWorkDir,
-		Stdin:     os.Stdin,
-		Stderr:    os.Stderr,
+		OpenTerminal: func() (app.Terminal, error) {
+			t, err := tty.Open()
+			if err != nil {
+				return nil, err
+			}
+			return t, nil
+		},
+		Stderr: os.Stderr,
 	})
 	stop()
 	os.Exit(code)

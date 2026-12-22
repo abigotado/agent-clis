@@ -1,5 +1,5 @@
 // Package release implements the sign-release design. Run covers steps 1 to 5:
-// it checks the gh login and the notarytool keychain profile, resolves the
+// it checks that the gh token belongs to the repository owner and the notarytool keychain profile, resolves the
 // draft release, downloads and checks the darwin assets, unpacks the archives,
 // parses the binaries and verifies their attestations. Finish covers steps 6 to
 // 11: it signs and verifies the binaries, has Apple notarize them, repackages
