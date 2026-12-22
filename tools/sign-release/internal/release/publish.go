@@ -286,7 +286,7 @@ func checkTag(ctx context.Context, r runner.Runner, gh string, pl plan, commit s
 func publish(ctx context.Context, r runner.Runner, gh string, pl plan, id int64) error {
 	argv := []string{gh, "api", "--hostname", ghHost, "-X", "PATCH", "repos/" + pl.repo + "/releases/" + strconv.FormatInt(id, 10), "--input", "-"}
 	if _, _, err := r.Run(ctx, argv, []byte(publishBody)); err != nil {
-		return refuse(StepPublish, "the publishing PATCH did not complete (%v); the release %d may or may not be published; read it with gh before doing anything else, and never retry blindly", err, id)
+		return refuse(StepPublish, "the publishing PATCH did not complete (%v); the release %d may or may not be published; inspect it in the GitHub UI before doing anything else, and never retry blindly", err, id)
 	}
 	return nil
 }

@@ -250,9 +250,8 @@ The tool checks owners and mode bits on every directory from `/` down to
 those directories may grant another user write access. The operator controls
 this, and `ls -led <dir>` shows a directory's own ACL.
 
-Keep it until the release is published and re-read successfully. After a
-failure that left the draft changed it holds the originals the tool restores
-from, so keep it until the draft is restored. Delete it afterwards.
+Keep it until the release is published and re-read successfully; delete it
+afterwards.
 
 ## Failure and recovery
 
@@ -268,43 +267,48 @@ from, so keep it until the draft is restored. Delete it afterwards.
   `xcrun notarytool history --keychain-profile agent-clis-notary` lists it.
   Fix the cause and run again.
 - **After the upload, before the publish (steps 13 to 16).** The draft may now
-  carry signed darwin assets that no attestation covers. The tool restores it
-  by itself: it re-uploads the downloaded originals (both darwin archives and
-  `checksums-darwin.txt`, from the top of the work directory, not `signed/`)
-  with `--clobber`, then reads the release by ID and requires every darwin
-  asset's digest to equal its original and the Linux assets to be untouched. A
-  declined second confirmation, a failed check, a tag that moved and a failed
-  PATCH that left a draft all end this way, and the error says the draft was
-  restored and verified; then run again. It restores only a release that is
-  still a draft and the one pinned release carrying the tag, and it never
-  touches a published release (the error says nothing was restored). It does
-  not guess which release took the files after an identity failure.
+  carry signed darwin assets that no attestation covers, and the tool will not
+  put anything back: it uploads nothing more. A declined second confirmation,
+  a failed check, a tag that moved and a failed PATCH all end this way. The
+  tool reads the pinned release once, by ID, and the error says which of three
+  states it is in. It prints no command and holds no credential.
 
-  If the restore itself fails, the error says so and names the pinned release
-  ID and its tag. The tool prints no command and you upload nothing by hand:
+  - **Still a draft.** Recover by hand, in this order:
+    1. In the GitHub Actions UI, confirm that the original release run for the
+       tag is still re-runnable (GitHub limits re-runs to a window of days) and
+       that the tag still points at the release commit the error names. If
+       either fails, keep the draft and stop.
+    2. Otherwise delete the draft in the GitHub UI.
+    3. Use **Re-run all jobs** on that release run. The workflow
+       (`.github/workflows/release.yaml`) runs only on a push of the tag
+       (lines 3-6); its "Create the draft" step refuses only while a release
+       for the tag exists (lines 363-367) and otherwise runs `gh release
+       create --draft` (lines 379-387), so with the old draft gone CI builds a
+       clean one. The tag must still point at the run's commit (the job
+       checks it, lines 319-325 and 389-395).
+    4. Run the tool again.
+  - **Public.** Stop. Inspect the release in the GitHub UI and upload nothing:
+    published assets cannot be changed. Cut the next patch version if they are
+    wrong.
+  - **Unknown** (the error says "release state unknown": the read failed or
+    answered without a boolean `draft`). Stop, inspect the release in the GitHub
+    UI and upload nothing.
 
-  - **The release is still a draft.** Delete the draft in the GitHub UI,
-    re-run the release workflow run for the tag in GitHub Actions ("Re-run all
-    jobs"; the tag still exists, and the workflow's "Create the draft" job
-    refuses only while a release for the tag exists, so once the old draft is
-    gone CI builds a clean draft again), then run the tool again.
-  - **The release is public, or its state is unknown** (the error says
-    "release state unknown", or that it became public or is no longer a
-    draft). Stop. Inspect it in the GitHub UI and upload nothing: published
-    assets cannot be changed. If it is public, cut the next patch version.
+  After an identity failure (a second release carries the tag, or the pinned
+  one was replaced) the tool does not read the release, because it is not
+  proven which release took the files: list the releases carrying the tag in
+  the GitHub UI, inspect them and upload nothing.
 
-  **Accepted limit (operator-accepted).** The tool's own signed upload and its
-  automatic restore both use `gh release upload`, which resolves its target by
-  tag and has no way to name a release ID. A draft swapped in under the tag
-  between the tool's ID check and the upload could receive the files; the tool
-  checks the ID before the write and reads it back after, which detects the
-  swap only after the fact. The operator accepted this: only the repository
-  owner and CI can create releases here.
-- **The PATCH fails.** The release may or may not be public. Read it before
-  anything else, in the GitHub UI.
-  If it is still a draft, rely on the tool's own result (the error says whether
-  the restore was verified) and otherwise use the draft recovery above; if it is
-  published, do not touch it. Never repeat the PATCH blindly.
+  **Accepted limit (operator-accepted).** The tool's signed upload uses
+  `gh release upload`, which resolves its target by tag and has no way to name
+  a release ID. A draft swapped in under the tag between the tool's ID check
+  and the upload could receive the files; the tool checks the ID before the
+  write and reads it back after, which detects the swap only after the fact.
+  The operator accepted this: only the repository owner and CI can create
+  releases here.
+- **The PATCH fails.** The release may or may not be public. The tool reads it
+  once and reports draft, public or unknown as above. Never repeat the PATCH
+  blindly.
 - **The read after the publish fails.** The release is probably public.
   Inspect release `<id>` in the GitHub UI before doing anything else.
 - **A check after the publish fails.** The release is public and immutable, and

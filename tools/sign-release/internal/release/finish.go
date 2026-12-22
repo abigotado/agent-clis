@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/abigotado/agent-clis/tools/sign-release/internal/runner"
 )
@@ -99,43 +100,18 @@ func Finish(ctx context.Context, r runner.Runner, p Params, res Result, c Consol
 		return Published{}, err
 	}
 
-	// recoverSteps is the manual recovery text, used when the automatic restore
-	// could not prove the draft clean. It uploads nothing: a draft that may hold
-	// signed assets is deleted and CI recreates it from the tag, and a release
-	// that is public or in an unknown state is only inspected. It holds no
-	// command, so no credential is ever embedded in text.
-	recoverSteps := fmt.Sprintf("recover by hand without uploading anything (\"Failure and recovery\" in tools/sign-release/README.md): if release %d is still a draft, delete the draft in the GitHub UI, re-run the release workflow run for the tag %s in GitHub Actions so CI recreates a clean draft, then run sign-release again; if it is public or its state is unknown, stop, inspect it in the GitHub UI and do not upload",
-		res.ReleaseID, pl.tag)
-	// The upload and the restore use gh release upload, which finds its target by
-	// tag; checkIdentity guards that before each write.
-	// From the start of the upload to the PATCH, a failure may leave the draft
-	// holding signed assets no attestation covers. restore puts the originals
-	// back and proves it; it never touches a release that is no longer a draft.
-	restore := func(cause error) error {
-		timeout := p.RestoreTimeout
-		if timeout == 0 {
-			timeout = DefaultRestoreTimeout
-		}
-		rerr := restoreDraft(ctx, r, p.GH, pl, res, timeout)
-		switch {
-		case rerr == nil:
-			say("restore: the original darwin assets are back on the draft release %d and their digests match", res.ReleaseID)
-			return fmt.Errorf("%w; the draft release %d was restored to the original darwin assets (digests verified), so a re-run can start from the beginning", cause, res.ReleaseID)
-		case errors.Is(rerr, errStateUnknown):
-			return fmt.Errorf("%w; release state unknown: the restore upload ran but release %d could not be read afterwards (%v); read it with gh before doing anything else", cause, res.ReleaseID, rerr)
-		case errors.Is(rerr, errPublishedDuringRestore):
-			return fmt.Errorf("%w; release %d became public while the restore ran, so the originals may have replaced published assets: read the release with gh before doing anything else, and cut the next patch version", cause, res.ReleaseID)
-		case errors.Is(rerr, errPublished):
-			return fmt.Errorf("%w; release %d is no longer a draft, so nothing was restored: published assets cannot be changed, so cut the next patch version and never re-upload", cause, res.ReleaseID)
-		}
-		return fmt.Errorf("%w; the automatic restore failed (%v); the upload may have changed the draft release %d: if it now carries signed darwin assets that no attestation covers, a re-run will refuse it, and then %s",
-			cause, rerr, res.ReleaseID, recoverSteps)
+	// The upload uses gh release upload, which finds its target by tag;
+	// checkIdentity guards that before the write. From the start of the upload
+	// to the PATCH, a failure may leave the draft holding signed assets no
+	// attestation covers. The tool uploads nothing more: failed reads the
+	// pinned release once and says what the operator does by hand.
+	failed := func(cause error) error {
+		return fmt.Errorf("%w; %s", cause, reportState(ctx, r, p.GH, pl, res))
 	}
 	// After an identity failure it is not proven which release took the files,
-	// so nothing is restored automatically.
-	restoreUnproven := func(err error) error {
-		return fmt.Errorf("%w; gh uploads to the release it finds for the tag, so it is not proven that release %d took the files, and nothing was restored; %s",
-			err, res.ReleaseID, recoverSteps)
+	// so the release is not read either.
+	unproven := func(err error) error {
+		return fmt.Errorf("%w; gh uploads to the release it finds for the tag, so it is not proven that release %d took the files: stop, list the releases carrying %s in the GitHub UI, inspect them and upload nothing", err, res.ReleaseID, pl.tag)
 	}
 	if err := checkIdentity(ctx, r, p.GH, pl, res.ReleaseID, "before the upload,"); err != nil {
 		return Published{}, err
@@ -144,58 +120,57 @@ func Finish(ctx context.Context, r runner.Runner, p Params, res Result, c Consol
 		return Published{}, err
 	}
 	if err := uploadFiles(ctx, r, p.GH, pl, files); err != nil {
-		return Published{}, restore(err)
+		return Published{}, failed(err)
 	}
 	if err := checkIdentity(ctx, r, p.GH, pl, res.ReleaseID, "after the upload,"); err != nil {
 		var ref *Refusal
 		if errors.As(err, &ref) {
-			return Published{}, restoreUnproven(err)
+			return Published{}, unproven(err)
 		}
-		// A failed read proves nothing either way; the restore reads and
-		// checks the identity itself before it uploads.
-		return Published{}, restore(err)
+		// A failed list proves nothing either way; failed reads the release.
+		return Published{}, failed(err)
 	}
 	rel, err := readRelease(ctx, r, p.GH, pl, res.ReleaseID, StepUpload)
 	if err != nil {
-		return Published{}, restore(err)
+		return Published{}, failed(err)
 	}
 	if !*rel.Draft {
-		return Published{}, restore(refuse(StepUpload, "release %d is no longer a draft after the upload", res.ReleaseID))
+		return Published{}, failed(refuse(StepUpload, "release %d is no longer a draft after the upload", res.ReleaseID))
 	}
 	if err := checkAssetSet(ctx, r, p.GH, pl, res.limits, StepUpload, rel, res.AssetIDs, files); err != nil {
-		return Published{}, restore(err)
+		return Published{}, failed(err)
 	}
 	say("upload: %d assets uploaded, the asset set and the digests match", len(files))
 
 	if err := checkTag(ctx, r, p.GH, pl, res.Commit); err != nil {
-		return Published{}, restore(err)
+		return Published{}, failed(err)
 	}
 	say("tag: %s still points at %s", pl.tag, res.Commit)
 
 	question = fmt.Sprintf("Type the tag %s again to publish the release %d of %s; published assets cannot be changed (Ctrl-C takes effect only after Enter): ", pl.tag, res.ReleaseID, pl.repo)
 	if err := ask.confirm(question, pl.tag); err != nil {
-		return Published{}, restore(err)
+		return Published{}, failed(err)
 	}
 	// The prompt can take as long as the operator likes; look at the tag and
 	// the release once more right before the PATCH.
 	if err := checkTag(ctx, r, p.GH, pl, res.Commit); err != nil {
-		return Published{}, restore(err)
+		return Published{}, failed(err)
 	}
 	current, err := readRelease(ctx, r, p.GH, pl, res.ReleaseID, StepPublish)
 	if err != nil {
-		return Published{}, restore(err)
+		return Published{}, failed(err)
 	}
 	if !*current.Draft {
-		return Published{}, restore(refuse(StepPublish, "release %d is no longer a draft just before the PATCH", res.ReleaseID))
+		return Published{}, failed(refuse(StepPublish, "release %d is no longer a draft just before the PATCH", res.ReleaseID))
 	}
 	if err := checkAssetSet(ctx, r, p.GH, pl, res.limits, StepPublish, current, res.AssetIDs, files); err != nil {
-		return Published{}, restore(err)
+		return Published{}, failed(err)
 	}
 	if err := checkImmutable(ctx, r, p.GH, pl); err != nil {
-		return Published{}, restore(err)
+		return Published{}, failed(err)
 	}
 	if err := publish(ctx, r, p.GH, pl, res.ReleaseID); err != nil {
-		return Published{}, restore(err)
+		return Published{}, failed(err)
 	}
 
 	// After the PATCH the release may be public. A check that ran and failed
@@ -206,7 +181,7 @@ func Finish(ctx context.Context, r runner.Runner, p Params, res Result, c Consol
 		if errors.As(err, &ref) {
 			return fmt.Errorf("%w; the release was published but the check afterwards failed; published assets cannot be changed, so cut the next patch version and never re-upload", err)
 		}
-		return fmt.Errorf("%w; the release was probably published but could not be read back; read release %d with gh before doing anything else", err, res.ReleaseID)
+		return fmt.Errorf("%w; the release was probably published but could not be read back; inspect release %d in the GitHub UI before doing anything else", err, res.ReleaseID)
 	}
 	got, err := readRelease(ctx, r, p.GH, pl, res.ReleaseID, StepPublish)
 	if err != nil {
@@ -214,7 +189,7 @@ func Finish(ctx context.Context, r runner.Runner, p Params, res Result, c Consol
 	}
 	switch {
 	case *got.Draft:
-		return Published{}, restore(refuse(StepPublish, "release %d is still a draft after the PATCH", res.ReleaseID))
+		return Published{}, failed(refuse(StepPublish, "release %d is still a draft after the PATCH", res.ReleaseID))
 	case got.Immutable == nil || !*got.Immutable:
 		return Published{}, afterPublish(refuse(StepPublish, "release %d is not immutable", res.ReleaseID))
 	}
@@ -232,4 +207,28 @@ func Finish(ctx context.Context, r runner.Runner, p Params, res Result, c Consol
 		out.Assets = append(out.Assets, PublishedAsset{Name: f.name, SHA256: hex.EncodeToString(sum[:])})
 	}
 	return out, nil
+}
+
+// stateReadTimeout bounds the one read of the pinned release after a failed or
+// declined publish. It runs on a context cut loose from the caller's, so a
+// Ctrl-C does not leave the operator without knowing what state the release
+// is in.
+const stateReadTimeout = 2 * time.Minute
+
+// reportState reads the pinned release once, by ID, and returns the text the
+// operator needs after a failure that came after the upload: still a draft,
+// public, or unknown. It uploads nothing and prints no command and no
+// credential.
+func reportState(ctx context.Context, r runner.Runner, gh string, pl plan, res Result) string {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stateReadTimeout)
+	defer cancel()
+	rel, err := readRelease(ctx, r, gh, pl, res.ReleaseID, StepPublish)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("release state unknown (%v): nothing was restored and nothing more is uploaded; stop, inspect release %d in the GitHub UI and upload nothing", err, res.ReleaseID)
+	case !*rel.Draft:
+		return fmt.Sprintf("release %d is public: nothing was restored and nothing more is uploaded; stop, inspect it in the GitHub UI, upload nothing, and cut the next patch version if its assets are wrong", res.ReleaseID)
+	}
+	return fmt.Sprintf("release %d is still a draft that may hold signed darwin assets no attestation covers (a re-run refuses it): nothing was restored and nothing more is uploaded; recover by hand with no command (\"Failure and recovery\" in tools/sign-release/README.md): (1) in the GitHub Actions UI confirm the original release run for the tag %s is still re-runnable (inside GitHub's rerun limit) and the tag still points at %s; if either fails, keep the draft and stop; (2) otherwise delete the draft in the GitHub UI; (3) use Re-run all jobs on that release run; (4) run sign-release again",
+		res.ReleaseID, pl.tag, res.Commit)
 }

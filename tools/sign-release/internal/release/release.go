@@ -45,10 +45,6 @@ type Result struct {
 	AMD64         Artifact
 	ARM64         Artifact
 
-	// originals are the verified darwin archives and checksums file as
-	// downloaded, kept so a failed or declined publish can put them back.
-	originals []outputFile
-
 	// pl and limits are what the later steps need and a caller must not change.
 	pl     plan
 	limits Limits
@@ -84,7 +80,6 @@ func Run(ctx context.Context, r runner.Runner, p Params) (Result, error) {
 		return Result{}, err
 	}
 	res.ChecksumsPath = sumsFile.path
-	res.originals = []outputFile{{name: pl.checksums, path: sumsFile.path, data: sumsFile.data}}
 	want := []string{pl.archives[0].name, pl.archives[1].name}
 	sums, err := parseChecksums(sumsFile.data, want)
 	if err != nil {
@@ -101,7 +96,6 @@ func Run(ctx context.Context, r runner.Runner, p Params) (Result, error) {
 			return Result{}, err
 		}
 		archives[i] = arc
-		res.originals = append(res.originals, outputFile{name: ap.name, path: arc.path, data: arc.data})
 	}
 
 	res.Commit, err = tagCommit(ctx, r, p.GH, pl)
