@@ -294,10 +294,12 @@ afterwards.
     answered without a boolean `draft`). Stop, inspect the release in the GitHub
     UI and upload nothing.
 
-  After an identity failure (a second release carries the tag, or the pinned
-  one was replaced) the tool does not read the release, because it is not
-  proven which release took the files: list the releases carrying the tag in
-  the GitHub UI, inspect them and upload nothing.
+  Every failure after the upload, an unreadable release list included, reads
+  the release once. The one exception is a release-ID conflict (the list shows
+  a second release carrying the tag, or the pinned one replaced): it is not
+  proven which release took the files, so the tool does not read the release.
+  List the releases carrying the tag in the GitHub UI, inspect them and upload
+  nothing.
 
   **Accepted limit (operator-accepted).** The tool's signed upload uses
   `gh release upload`, which resolves its target by tag and has no way to name
@@ -307,7 +309,7 @@ afterwards.
   The operator accepted this: only the repository owner and CI can create
   releases here.
 - **The PATCH fails.** The release may or may not be public. The tool reads it
-  once and reports draft, public or unknown as above. Never repeat the PATCH
+  once, by ID, and reports draft, public or unknown as above. Never repeat the PATCH
   blindly.
 - **The read after the publish fails.** The release is probably public.
   Inspect release `<id>` in the GitHub UI before doing anything else.

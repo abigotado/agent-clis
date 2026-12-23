@@ -189,3 +189,98 @@ func TestFinishReadsThePinnedReleaseWhenTheListShowsItPublic(t *testing.T) {
 	}
 	wantNoPatch(t, p)
 }
+
+// TestFinishReadsTheStateOnEveryPathAfterTheUpload closes the class: every way
+// Finish can end after the signed upload has started goes through the one
+// state read, except a genuine release-ID conflict, and none uploads again.
+// The paths are, in order: the upload command failing; the release list after
+// the upload unreadable, empty, not a list, with too many pages; the list
+// naming other IDs (the conflict); the list showing the pinned release public;
+// the digests not matching; the tag moved; the second prompt declined, hitting
+// end of input, and the caller's context cancelled; the PATCH failing; the read
+// after the PATCH failing and still showing a draft. Reads: 1 after the upload,
+// 2 just before the PATCH, then the recovery read.
+func TestFinishReadsTheStateOnEveryPathAfterTheUpload(t *testing.T) {
+	const draftState = draftNote
+	zeroDigest := func(p *pub) func(int, map[string]any) {
+		return func(n int, rel map[string]any) {
+			if n == 1 {
+				setAsset(rel, p.s.darwin[0], "digest", "sha256:"+strings.Repeat("0", 64))
+			}
+		}
+	}
+	tests := []struct {
+		name      string
+		input     string
+		setup     func(p *pub, cancel context.CancelFunc)
+		wantReads int    // release reads in all, the recovery read included
+		wantState string // what the report says
+		patches   int
+	}{
+		{"the upload command fails", goodAnswers, func(p *pub, _ context.CancelFunc) { p.uploadErr = exitErr(1) }, 1, draftState, 0},
+		{"the list after the upload fails", goodAnswers, func(p *pub, _ context.CancelFunc) { p.listOut = map[int]string{3: "ERR"} }, 1, draftState, 0},
+		{"the list is empty", goodAnswers, func(p *pub, _ context.CancelFunc) { p.listOut = map[int]string{3: ""} }, 1, draftState, 0},
+		{"the list is not a list", goodAnswers, func(p *pub, _ context.CancelFunc) { p.listOut = map[int]string{3: `{"id":1}`} }, 1, draftState, 0},
+		{"the list has too many pages", goodAnswers, func(p *pub, _ context.CancelFunc) {
+			p.listOut = map[int]string{3: strings.Repeat("[]", maxPages+1)}
+		}, 1, draftState, 0},
+		{"the list names other IDs", goodAnswers, func(p *pub, _ context.CancelFunc) {
+			p.onList = func(n int) {
+				if n == 3 {
+					p.s.rel.ID = 999
+				}
+			}
+		}, 0, "not proven", 0},
+		{"the list shows the pinned release public", goodAnswers, func(p *pub, _ context.CancelFunc) {
+			p.onList = func(n int) {
+				if n == 3 {
+					p.s.rel.Draft = false
+					p.published = true
+				}
+			}
+		}, 1, "release 4242 is public", 0},
+		{"the digests do not match", goodAnswers, func(p *pub, _ context.CancelFunc) { p.tweak = zeroDigest(p) }, 2, draftState, 0},
+		{"the tag moved", goodAnswers, func(p *pub, _ context.CancelFunc) { p.moveTagAtRead = 2 }, 2, draftState, 0},
+		{"the second prompt is declined", testTag + "\n" + wrongTimes("nope", 3), func(p *pub, _ context.CancelFunc) {}, 2, draftState, 0},
+		{"the second prompt hits end of input", testTag + "\n", func(p *pub, _ context.CancelFunc) {}, 2, draftState, 0},
+		{"the caller's context is cancelled", goodAnswers, func(p *pub, cancel context.CancelFunc) { failPatch(p, cancel) }, 3, draftState, 1},
+		{"the PATCH fails", goodAnswers, func(p *pub, _ context.CancelFunc) { failPatch(p, nil) }, 3, draftState, 1},
+		{"the read after the PATCH fails", goodAnswers, func(p *pub, _ context.CancelFunc) { p.relReadFail = map[int]string{3: "error"} }, 3, "probably published", 1},
+		{"the read after the PATCH shows a draft", goodAnswers, func(p *pub, _ context.CancelFunc) {
+			p.tweak = func(n int, rel map[string]any) {
+				if n == 3 {
+					rel["draft"] = true
+				}
+			}
+		}, 4, "release 4242 is public", 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := newPub(t)
+			res, err := p.s.run()
+			if err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			tt.setup(p, cancel)
+			c, _ := p.console(tt.input)
+			_, err = Finish(ctx, p.s, p.s.params, res, c)
+			if err == nil {
+				t.Fatal("Finish() error = nil")
+			}
+			if !strings.Contains(err.Error(), tt.wantState) {
+				t.Fatalf("error %q lacks %q", err, tt.wantState)
+			}
+			if p.relReads != tt.wantReads {
+				t.Fatalf("%d release reads, want %d", p.relReads, tt.wantReads)
+			}
+			if p.uploadCount() != 1 {
+				t.Fatalf("%d uploads ran, want only the signed files", p.uploadCount())
+			}
+			if p.patchCount() != tt.patches {
+				t.Fatalf("%d PATCH commands, want %d", p.patchCount(), tt.patches)
+			}
+		})
+	}
+}

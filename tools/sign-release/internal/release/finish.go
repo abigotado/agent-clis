@@ -108,8 +108,8 @@ func Finish(ctx context.Context, r runner.Runner, p Params, res Result, c Consol
 	failed := func(cause error) error {
 		return fmt.Errorf("%w; %s", cause, reportState(ctx, r, p.GH, pl, res))
 	}
-	// After an identity failure it is not proven which release took the files,
-	// so the release is not read either.
+	// After a genuine ID conflict it is not proven which release took the
+	// files, so the pinned release is not read either.
 	unproven := func(err error) error {
 		return fmt.Errorf("%w; gh uploads to the release it finds for the tag, so it is not proven that release %d took the files: stop, list the releases carrying %s in the GitHub UI, inspect them and upload nothing", err, res.ReleaseID, pl.tag)
 	}
@@ -123,13 +123,12 @@ func Finish(ctx context.Context, r runner.Runner, p Params, res Result, c Consol
 		return Published{}, failed(err)
 	}
 	if err := checkIdentity(ctx, r, p.GH, pl, res.ReleaseID, "after the upload,"); err != nil {
-		var public *notDraftRefusal
-		var ref *Refusal
-		if errors.As(err, &ref) && !errors.As(err, &public) {
+		var conflict *idConflict
+		if errors.As(err, &conflict) {
 			return Published{}, unproven(err)
 		}
-		// The pinned release is the only one with the tag but not a draft, or
-		// the list failed and proves nothing either way: read the release.
+		// Anything else, an unreadable list and a pinned release listed as
+		// public included, reads the release once.
 		return Published{}, failed(err)
 	}
 	rel, err := readRelease(ctx, r, p.GH, pl, res.ReleaseID, StepUpload)

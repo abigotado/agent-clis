@@ -70,7 +70,9 @@ type pub struct {
 	failDownload string
 	// failTagReadAfterPatch makes tag reads after the PATCH fail.
 	failTagReadAfterPatch bool
-	failAt                int // the nth command (from 1, counting Run's too) fails; 0 never
+	// listOut replaces the answer of the nth release list; "ERR" fails the command.
+	listOut map[int]string
+	failAt  int // the nth command (from 1, counting Run's too) fails; 0 never
 	// failErr is what the failAt command returns; nil selects errFake.
 	failErr error
 
@@ -189,6 +191,12 @@ func (p *pub) intercept(argv []string, stdin []byte) ([]byte, []byte, error, boo
 		p.lists++
 		if p.onList != nil {
 			p.onList(p.lists)
+		}
+		if out, ok := p.listOut[p.lists]; ok {
+			if out == "ERR" {
+				return nil, nil, errFake, true
+			}
+			return []byte(out), nil, nil, true
 		}
 		return nil, nil, nil, false
 	}

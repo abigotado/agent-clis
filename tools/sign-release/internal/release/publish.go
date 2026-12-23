@@ -245,21 +245,22 @@ func checkIdentity(ctx context.Context, r runner.Runner, gh string, pl plan, id 
 		}
 	}
 	if len(ids) != 1 || ids[0] != id {
-		return refuse(StepUpload, "%s the releases with the tag %q have the IDs %v, want exactly the pinned release %d", when, pl.tag, ids, id)
+		return &idConflict{refuse(StepUpload, "%s the releases with the tag %q have the IDs %v, want exactly the pinned release %d", when, pl.tag, ids, id).(*Refusal)}
 	}
 	if !draft {
-		return &notDraftRefusal{refuse(StepUpload, "%s the pinned release %d is not a draft", when, id).(*Refusal)}
+		return refuse(StepUpload, "%s the pinned release %d is not a draft", when, id)
 	}
 	return nil
 }
 
-// notDraftRefusal is the refusal for the pinned release being the only one
-// with the tag but no longer a draft: the target is proven, so the caller reads
-// the release and reports its state instead of calling the target unproven.
-type notDraftRefusal struct{ *Refusal }
+// idConflict is the one failure after the upload that does not read the pinned
+// release: the list was read and the releases carrying the tag are not exactly
+// the pinned one, so it is not proven which release took the files. Every other
+// failure, a list that cannot be read included, goes through the one state read.
+type idConflict struct{ *Refusal }
 
 // Unwrap lets errors.As still find the Refusal.
-func (e *notDraftRefusal) Unwrap() error { return e.Refusal }
+func (e *idConflict) Unwrap() error { return e.Refusal }
 
 // recheckFiles requires every file of the upload set to still hold the bytes
 // the tool built and verified. gh reads the files itself, so this is the last
