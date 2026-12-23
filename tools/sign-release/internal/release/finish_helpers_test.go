@@ -94,6 +94,8 @@ type pub struct {
 	published bool
 	tagReads  int
 	relReads  int
+	// readDeadlines records, per release read by ID, whether its context had a deadline.
+	readDeadlines []bool
 	// relReadFail makes the nth release read fail: "error" for a transport
 	// error, "garbage" for an answer that is not JSON.
 	relReadFail map[int]string
@@ -233,6 +235,8 @@ func (p *pub) intercept(argv []string, stdin []byte) ([]byte, []byte, error, boo
 		return []byte(`{}`), nil, nil, true
 	case len(argv) == 5 && argv[1] == "api" && argv[4] == "repos/"+testRepo+"/releases/"+strconv.Itoa(testRelID):
 		p.relReads++
+		_, hasDeadline := p.s.ctxs[len(p.s.ctxs)-1].Deadline()
+		p.readDeadlines = append(p.readDeadlines, hasDeadline)
 		// A read on a spent context fails, as the real runner's would.
 		if err := p.s.ctxs[len(p.s.ctxs)-1].Err(); err != nil {
 			return nil, nil, err, true

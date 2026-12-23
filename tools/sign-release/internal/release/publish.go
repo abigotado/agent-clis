@@ -244,8 +244,13 @@ func checkIdentity(ctx context.Context, r runner.Runner, gh string, pl plan, id 
 			draft = rel.Draft
 		}
 	}
-	if len(ids) != 1 || ids[0] != id {
-		return &idConflict{refuse(StepUpload, "%s the releases with the tag %q have the IDs %v, want exactly the pinned release %d", when, pl.tag, ids, id).(*Refusal)}
+	for _, other := range ids {
+		if other != id {
+			return &idConflict{refuse(StepUpload, "%s the releases with the tag %q have the IDs %v, want exactly the pinned release %d", when, pl.tag, ids, id).(*Refusal)}
+		}
+	}
+	if len(ids) != 1 {
+		return refuse(StepUpload, "%s the releases with the tag %q have the IDs %v, want exactly the pinned release %d", when, pl.tag, ids, id)
 	}
 	if !draft {
 		return refuse(StepUpload, "%s the pinned release %d is not a draft", when, id)
@@ -253,10 +258,9 @@ func checkIdentity(ctx context.Context, r runner.Runner, gh string, pl plan, id 
 	return nil
 }
 
-// idConflict is the one failure after the upload that does not read the pinned
-// release: the list was read and the releases carrying the tag are not exactly
-// the pinned one, so it is not proven which release took the files. Every other
-// failure, a list that cannot be read included, goes through the one state read.
+// idConflict marks a release list in which the tag carries a release ID other
+// than the pinned one. It only adds a sentence to the report after the upload;
+// it never decides whether the pinned release is read.
 type idConflict struct{ *Refusal }
 
 // Unwrap lets errors.As still find the Refusal.

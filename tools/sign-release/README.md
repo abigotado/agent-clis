@@ -294,12 +294,12 @@ afterwards.
     answered without a boolean `draft`). Stop, inspect the release in the GitHub
     UI and upload nothing.
 
-  Every failure after the upload, an unreadable release list included, reads
-  the release once. The one exception is a release-ID conflict (the list shows
-  a second release carrying the tag, or the pinned one replaced): it is not
-  proven which release took the files, so the tool does not read the release.
-  List the releases carrying the tag in the GitHub UI, inspect them and upload
-  nothing.
+  Every failure after the upload reads the release once, with no exception: an
+  unreadable list, an empty one, a list without the tag and a release-ID
+  conflict (the list shows another release, or none, carrying the tag) all get
+  the state above. When the tag carries a release ID other than the pinned one,
+  the error also says it is not known which release took the files: list the
+  releases carrying the tag in the GitHub UI, inspect each, and upload nothing.
 
   **Accepted limit (operator-accepted).** The tool's signed upload uses
   `gh release upload`, which resolves its target by tag and has no way to name

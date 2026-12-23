@@ -1035,11 +1035,6 @@ func TestFinishChecksTheReleaseIdentityAroundTheUpload(t *testing.T) {
 				p.s.rel.Draft = false
 			}
 		}, 0, "not a draft"},
-		{"tag vanished after the upload", func(p *pub, n int) {
-			if n == 3 {
-				p.s.rel.TagName = "other"
-			}
-		}, 1, "have the IDs []"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1060,8 +1055,11 @@ func TestFinishChecksTheReleaseIdentityAroundTheUpload(t *testing.T) {
 			if strings.Contains(msg, "now carries") {
 				t.Fatalf("error %q claims the pinned release carries the signed assets", msg)
 			}
-			if tt.wantUploads == 1 && !strings.Contains(msg, "not proven that release 4242 took the files") {
-				t.Fatalf("error %q lacks the unproven-target note", msg)
+			if tt.wantUploads == 1 && !strings.Contains(msg, draftNote) {
+				t.Fatalf("error %q lacks the state read after the upload", msg)
+			}
+			if tt.wantUploads == 1 && !strings.Contains(msg, "not known which release took the files") {
+				t.Fatalf("error %q lacks the unknown-target note", msg)
 			}
 			if tt.wantUploads == 0 && strings.Contains(msg, draftNote) {
 				t.Fatalf("error %q gives draft recovery before anything was uploaded", msg)

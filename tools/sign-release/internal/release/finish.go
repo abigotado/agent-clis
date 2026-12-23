@@ -108,11 +108,6 @@ func Finish(ctx context.Context, r runner.Runner, p Params, res Result, c Consol
 	failed := func(cause error) error {
 		return fmt.Errorf("%w; %s", cause, reportState(ctx, r, p.GH, pl, res))
 	}
-	// After a genuine ID conflict it is not proven which release took the
-	// files, so the pinned release is not read either.
-	unproven := func(err error) error {
-		return fmt.Errorf("%w; gh uploads to the release it finds for the tag, so it is not proven that release %d took the files: stop, list the releases carrying %s in the GitHub UI, inspect them and upload nothing", err, res.ReleaseID, pl.tag)
-	}
 	if err := checkIdentity(ctx, r, p.GH, pl, res.ReleaseID, "before the upload,"); err != nil {
 		return Published{}, err
 	}
@@ -123,12 +118,13 @@ func Finish(ctx context.Context, r runner.Runner, p Params, res Result, c Consol
 		return Published{}, failed(err)
 	}
 	if err := checkIdentity(ctx, r, p.GH, pl, res.ReleaseID, "after the upload,"); err != nil {
+		// Every failure here reads the pinned release once. When the tag carries
+		// another release ID, the report also says it is not known which
+		// release took the files.
 		var conflict *idConflict
 		if errors.As(err, &conflict) {
-			return Published{}, unproven(err)
+			err = fmt.Errorf("%w; gh uploads to the release it finds for the tag, so it is not known which release took the files: list the releases carrying %s in the GitHub UI and inspect each before acting on the state below", err, pl.tag)
 		}
-		// Anything else, an unreadable list and a pinned release listed as
-		// public included, reads the release once.
 		return Published{}, failed(err)
 	}
 	rel, err := readRelease(ctx, r, p.GH, pl, res.ReleaseID, StepUpload)

@@ -158,13 +158,15 @@ func TestFinishReadsTheStateAfterTheCallerIsCancelled(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), draftNote) {
 		t.Fatalf("Finish() error = %v, want the draft recovery from a read that outlived the cancelled context", err)
 	}
+	if n := len(p.readDeadlines); n == 0 || !p.readDeadlines[n-1] {
+		t.Fatalf("read deadlines %v, want the recovery read to carry a deadline", p.readDeadlines)
+	}
 }
 
 // TestFinishReadsThePinnedReleaseWhenTheListShowsItPublic shows that when the
 // release list, right after the upload, names exactly the pinned release but
-// not as a draft, the target is proven, so the one recovery read runs and
-// reports the state instead of calling the target unproven. Nothing more is
-// uploaded.
+// not as a draft, the one recovery read runs and
+// reports the state. Nothing more is uploaded.
 func TestFinishReadsThePinnedReleaseWhenTheListShowsItPublic(t *testing.T) {
 	p := newPub(t)
 	p.onList = func(n int) {
@@ -178,8 +180,8 @@ func TestFinishReadsThePinnedReleaseWhenTheListShowsItPublic(t *testing.T) {
 		t.Fatal("Finish() error = nil")
 	}
 	msg := err.Error()
-	if !strings.Contains(msg, "release 4242 is public") || strings.Contains(msg, "not proven") {
-		t.Fatalf("error %q, want the public state from the read and no unproven-target claim", msg)
+	if !strings.Contains(msg, "release 4242 is public") || strings.Contains(msg, "not known which release") {
+		t.Fatalf("error %q, want the public state from the read and no unknown-target claim", msg)
 	}
 	if p.relReads != 1 {
 		t.Fatalf("%d release reads, want exactly the one recovery read", p.relReads)
@@ -192,10 +194,11 @@ func TestFinishReadsThePinnedReleaseWhenTheListShowsItPublic(t *testing.T) {
 
 // TestFinishReadsTheStateOnEveryPathAfterTheUpload closes the class: every way
 // Finish can end after the signed upload has started goes through the one
-// state read, except a genuine release-ID conflict, and none uploads again.
+// state read, a release-ID conflict included, and none uploads again.
 // The paths are, in order: the upload command failing; the release list after
-// the upload unreadable, empty, not a list, with too many pages; the list
-// naming other IDs (the conflict); the list showing the pinned release public;
+// the upload unreadable, empty, not a list, with too many pages; a valid list
+// that is empty, names only other tags or repeats the pinned entry; the list
+// naming another ID for the tag; the list showing the pinned release public;
 // the digests not matching; the tag moved; the second prompt declined, hitting
 // end of input, and the caller's context cancelled; the PATCH failing; the read
 // after the PATCH failing and still showing a draft. Reads: 1 after the upload,
@@ -224,13 +227,28 @@ func TestFinishReadsTheStateOnEveryPathAfterTheUpload(t *testing.T) {
 		{"the list has too many pages", goodAnswers, func(p *pub, _ context.CancelFunc) {
 			p.listOut = map[int]string{3: strings.Repeat("[]", maxPages+1)}
 		}, 1, draftState, 0},
-		{"the list names other IDs", goodAnswers, func(p *pub, _ context.CancelFunc) {
+		{"the list is valid and empty", goodAnswers, func(p *pub, _ context.CancelFunc) { p.listOut = map[int]string{3: "[]"} }, 1, draftState, 0},
+		{"the list names only other tags", goodAnswers, func(p *pub, _ context.CancelFunc) {
+			p.onList = func(n int) {
+				if n == 3 {
+					p.s.rel.TagName = "other"
+				}
+			}
+		}, 1, draftState, 0},
+		{"the list repeats the pinned entry", goodAnswers, func(p *pub, _ context.CancelFunc) {
+			p.onList = func(n int) {
+				if n == 3 {
+					p.s.others = append(p.s.others, releaseJSON{ID: testRelID, TagName: testTag, Draft: true})
+				}
+			}
+		}, 1, draftState, 0},
+		{"the list names another ID for the tag", goodAnswers, func(p *pub, _ context.CancelFunc) {
 			p.onList = func(n int) {
 				if n == 3 {
 					p.s.rel.ID = 999
 				}
 			}
-		}, 0, "not proven", 0},
+		}, 1, "not known which release took the files", 0},
 		{"the list shows the pinned release public", goodAnswers, func(p *pub, _ context.CancelFunc) {
 			p.onList = func(n int) {
 				if n == 3 {
