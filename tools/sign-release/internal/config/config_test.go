@@ -452,7 +452,7 @@ func TestReadyToSignAndReadyToNotarizeAreIndependent(t *testing.T) {
 func TestOwnerIsTheRepositoryOwner(t *testing.T) {
 	tests := []struct{ repo, want string }{
 		{"abigotado/agent-clis", "abigotado"},
-		{"bangr-inc/core", "bangr-inc"},
+		{"acme-inc/core", "acme-inc"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.repo, func(t *testing.T) {
