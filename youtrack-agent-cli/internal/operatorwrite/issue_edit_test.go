@@ -118,7 +118,7 @@ func TestIssueEditSnapshotValidation(t *testing.T) {
 		{"non-hex hash", func(s *Snapshot) { s.Text.SummarySHA256 = strings.Repeat("z", 64) }, false},
 		{"extra field", func(s *Snapshot) { s.Field = testSnapshot(t, KindIssueUpdate).Field }, false},
 		{"extra comment", func(s *Snapshot) { s.Comment = testCommentDeleteSnapshot(t).Comment }, false},
-		{"extra project", func(s *Snapshot) { s.Project = &Project{ID: "0-1", Key: "BGR"} }, false},
+		{"extra project", func(s *Snapshot) { s.Project = &Project{ID: "0-1", Key: "DEMO"} }, false},
 		{"missing issue identity", func(s *Snapshot) { s.Issue = Issue{} }, false},
 		{"zero updated", func(s *Snapshot) { s.Issue.Updated = 0 }, false},
 	}

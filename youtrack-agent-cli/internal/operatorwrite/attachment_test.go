@@ -319,7 +319,7 @@ func TestAttachmentSnapshotValidation(t *testing.T) {
 		{"bad name", func(s *Snapshot) { s.Attachment.Name = "../shot.png" }},
 		{"unsupported type", func(s *Snapshot) { s.Attachment.ContentType = "image/svg+xml" }},
 		{"mismatched extension", func(s *Snapshot) { s.Attachment.Name = "shot.pdf" }},
-		{"with project", func(s *Snapshot) { s.Project = &Project{ID: "0-1", Key: "BGR"} }},
+		{"with project", func(s *Snapshot) { s.Project = &Project{ID: "0-1", Key: "DEMO"} }},
 		{"with comment", func(s *Snapshot) { s.Comment = &Comment{} }},
 		{"with text", func(s *Snapshot) { s.Text = &TextPrecondition{} }},
 		{"without issue", func(s *Snapshot) { s.Issue = Issue{} }},
