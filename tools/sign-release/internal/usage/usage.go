@@ -19,7 +19,8 @@ minimal environment and the account's own home directory.
 The signed binaries are notarized with xcrun notarytool before the upload,
 using only the keychain profile named by notary_profile in config.json. The
 operator creates that profile once with xcrun notarytool store-credentials;
-the tool never takes a key, password or token.
+the tool never takes an Apple key, password or notarization token. The only
+token it reads is the repository owner's GitHub one, described above.
 
 The operator answers one Keychain prompt per binary: choose Allow, never
 Always Allow. The operator also types the release tag twice, once before the
