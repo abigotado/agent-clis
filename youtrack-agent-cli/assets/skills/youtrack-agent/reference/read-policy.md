@@ -8,7 +8,7 @@ each remote result.
 For discovery, use one bounded CLI page with an explicit query:
 
 ```sh
-youtrack-agent-cli inspect issues --query 'project: BGR #Unresolved' --limit 10 --offset 0 -o json
+youtrack-agent-cli inspect issues --query 'project: DEMO #Unresolved' --limit 10 --offset 0 -o json
 ```
 
 The limit defaults to 10 and must be 1..50. Constrain by project when known and

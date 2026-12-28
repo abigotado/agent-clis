@@ -50,7 +50,7 @@ func TestIssueTagSnapshotValidation(t *testing.T) {
 		{"extra text precondition", func(s *Snapshot) { s.Text = editSnapshot(t).Text }, false},
 		{"extra comment", func(s *Snapshot) { s.Comment = testCommentDeleteSnapshot(t).Comment }, false},
 		{"extra field", func(s *Snapshot) { s.Field = testSnapshot(t, KindIssueUpdate).Field }, false},
-		{"extra project", func(s *Snapshot) { s.Project = &Project{ID: "0-1", Key: "BGR"} }, false},
+		{"extra project", func(s *Snapshot) { s.Project = &Project{ID: "0-1", Key: "DEMO"} }, false},
 		{"extra attachment", func(s *Snapshot) { s.Attachment = attachmentSnapshot(t).Attachment }, false},
 		{"missing issue identity", func(s *Snapshot) { s.Issue = Issue{} }, false},
 	}
@@ -211,7 +211,7 @@ func TestIssueTagSnapshotRejectsUnknownAndCaseVariantMembers(t *testing.T) {
 func TestIssueTagProjectRefsAreTheIssueProjectOnly(t *testing.T) {
 	for _, kind := range tagKinds {
 		s := tagSnapshot(t, kind)
-		if refs := s.ProjectRefs(); len(refs) != 1 || refs[0] != (Project{ID: "0-1", Key: "BGR"}) {
+		if refs := s.ProjectRefs(); len(refs) != 1 || refs[0] != (Project{ID: "0-1", Key: "DEMO"}) {
 			t.Fatalf("%s refs = %+v", kind, refs)
 		}
 	}

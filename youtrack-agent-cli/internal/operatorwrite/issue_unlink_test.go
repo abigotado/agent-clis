@@ -62,7 +62,7 @@ func TestIssueUnlinkSnapshotValidation(t *testing.T) {
 		{"extra text precondition", func(s *Snapshot) { s.Text = editSnapshot(t).Text }, false},
 		{"extra comment", func(s *Snapshot) { s.Comment = testCommentDeleteSnapshot(t).Comment }, false},
 		{"extra field", func(s *Snapshot) { s.Field = testSnapshot(t, KindIssueUpdate).Field }, false},
-		{"extra project", func(s *Snapshot) { s.Project = &Project{ID: "0-1", Key: "BGR"} }, false},
+		{"extra project", func(s *Snapshot) { s.Project = &Project{ID: "0-1", Key: "DEMO"} }, false},
 		{"missing source identity", func(s *Snapshot) { s.Issue = Issue{} }, false},
 	}
 	for _, test := range tests {
@@ -203,7 +203,7 @@ func TestIssueUnlinkSnapshotRejectsUnknownAndCaseVariantMembers(t *testing.T) {
 
 func TestIssueUnlinkProjectRefs(t *testing.T) {
 	s := unlinkSnapshot(t)
-	if refs := s.ProjectRefs(); len(refs) != 2 || refs[0] != (Project{ID: "0-1", Key: "BGR"}) || refs[1] != (Project{ID: "0-2", Key: "OPS"}) {
+	if refs := s.ProjectRefs(); len(refs) != 2 || refs[0] != (Project{ID: "0-1", Key: "DEMO"}) || refs[1] != (Project{ID: "0-2", Key: "OPS"}) {
 		t.Fatalf("cross-project refs = %+v", refs)
 	}
 	s.Link.Target.ProjectID, s.Link.Target.ProjectKey = s.Issue.ProjectID, s.Issue.ProjectKey
