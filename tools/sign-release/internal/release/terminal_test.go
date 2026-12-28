@@ -6,7 +6,9 @@ import (
 	"strings"
 )
 
-// fakeTerm is a Terminal that behaves like a line-mode tty: one line per Read.
+// fakeTerm is a Terminal that behaves like a line-mode tty: one line per Read,
+// handed over exactly as written, so a line without its terminator reaches the
+// reader without one.
 // stale holds input typed before the next prompt, which Flush discards;
 // typed holds what the operator types after a question appears.
 type fakeTerm struct {
@@ -41,17 +43,16 @@ func (f *fakeTerm) Read(b []byte) (int, error) {
 	default:
 		return 0, io.EOF
 	}
-	return copy(b, line+"\n"), nil
+	return copy(b, line), nil
 }
 
 // termFor builds a terminal whose operator types the lines of input, one per
 // prompt attempt, after each question.
 func termFor(input string) *fakeTerm {
-	lines := strings.SplitAfter(input, "\n")
 	t := &fakeTerm{}
-	for _, l := range lines {
+	for _, l := range strings.SplitAfter(input, "\n") {
 		if l != "" {
-			t.typed = append(t.typed, strings.TrimSuffix(l, "\n"))
+			t.typed = append(t.typed, l)
 		}
 	}
 	return t

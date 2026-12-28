@@ -205,6 +205,9 @@ func TestMainBuildsTheRunnerFromMinimalEnv(t *testing.T) {
 	if !slices.Equal(h.gotEnv, minimal) {
 		t.Fatalf("runner env = %q, want MinimalEnv of the parent = %q", h.gotEnv, minimal)
 	}
+	if !slices.Equal(h.envs[0], minimal) {
+		t.Fatalf("token lookup runner env = %q, want exactly MinimalEnv = %q", h.envs[0], minimal)
+	}
 	// The token lookup runner and the run's gh runner differ only by the token.
 	if want := append(slices.Clone(minimal), "GH_TOKEN="+testOwnerToken); !slices.Equal(h.envs[1], want) {
 		t.Fatalf("gh runner env = %q, want %q", h.envs[1], want)

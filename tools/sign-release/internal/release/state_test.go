@@ -13,7 +13,7 @@ import (
 // dialog or a command typed into the pane is never an answer.
 func TestPromptIgnoresStaleInputAndTakesTheTypedTag(t *testing.T) {
 	var out bytes.Buffer
-	term := &fakeTerm{out: &out, stale: []string{"", testTag, "rm -rf x"}, typed: []string{testTag}}
+	term := &fakeTerm{out: &out, stale: []string{"\n", testTag + "\n", "rm -rf x\n"}, typed: []string{testTag + "\n"}}
 	if err := newPrompter(term, &out).confirm("tag? ", testTag); err != nil {
 		t.Fatalf("confirm() error = %v", err)
 	}
@@ -27,14 +27,14 @@ func TestPromptIgnoresStaleInputAndTakesTheTypedTag(t *testing.T) {
 
 func TestPromptStaleTagAloneIsNotAnAnswer(t *testing.T) {
 	var out bytes.Buffer
-	term := &fakeTerm{out: &out, stale: []string{testTag}}
+	term := &fakeTerm{out: &out, stale: []string{testTag + "\n"}}
 	err := newPrompter(term, &out).confirm("tag? ", testTag)
 	wantRefusal(t, err, StepConfirm, "")
 }
 
 func TestPromptFlushesAgainAfterAWrongAnswer(t *testing.T) {
 	var out bytes.Buffer
-	term := &fakeTerm{out: &out, typed: []string{"nope", testTag}}
+	term := &fakeTerm{out: &out, typed: []string{"nope\n", testTag + "\n"}}
 	if err := newPrompter(term, &out).confirm("tag? ", testTag); err != nil {
 		t.Fatalf("confirm() error = %v", err)
 	}
@@ -45,7 +45,7 @@ func TestPromptFlushesAgainAfterAWrongAnswer(t *testing.T) {
 
 func TestPromptRefusesWhenTheFlushFails(t *testing.T) {
 	var out bytes.Buffer
-	term := &fakeTerm{typed: []string{testTag}, flushErr: errors.New("ioctl failed")}
+	term := &fakeTerm{typed: []string{testTag + "\n"}, flushErr: errors.New("ioctl failed")}
 	err := newPrompter(term, &out).confirm("tag? ", testTag)
 	if err == nil || !strings.Contains(err.Error(), "discard the pending terminal input") {
 		t.Fatalf("confirm() error = %v, want a refusal to read input it could not clear", err)

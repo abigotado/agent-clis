@@ -429,7 +429,7 @@ func TestPromptIsBounded(t *testing.T) {
 		{"right at once", testTag + "\nrest", false, []string{"rest"}},
 		{"right on the second try", "x\n" + testTag + "\nrest", false, []string{"rest"}},
 		{"right on the third try", "x\ny\n" + testTag + "\nrest", false, []string{"rest"}},
-		{"three wrong answers", "x\ny\nz\n" + testTag + "\n", true, []string{testTag}},
+		{"three wrong answers", "x\ny\nz\n" + testTag + "\n", true, []string{testTag + "\n"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
