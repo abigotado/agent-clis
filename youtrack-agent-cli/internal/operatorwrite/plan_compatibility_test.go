@@ -20,9 +20,9 @@ func TestPlanWireCompatibilityGoldens(t *testing.T) {
 		name, fixture, v1BytesSHA256, v1PlanSHA256, v2BytesSHA256, v2PlanSHA256 string
 		kind                                                                    Kind
 	}{
-		{"comment add preserves v1 and v2 canonical bytes", "plan-v1-comment-add.json", "056bfc5abaf26a061a038291c35cc513e458d034890cc418f69293ccc5ece16a", "665cc52f2dcd4a173a9842fafe5a91efca8fa42e7d51c601f8dc27235b19f518", "2d8aad47c6b0152e4cdb09bdd5487999fbcc12a9c7d00891236d2aca1c929105", "dfa2f134d5b45e21e0680e557f17420ae96964b04c8c3bd7345c13164174d705", KindCommentAdd},
+		{"comment add preserves v1 and v2 canonical bytes", "plan-v1-comment-add.json", "a8ebe6bbb8e2c9604ccb740f5925f71ebb2fd34cde0f475bbe1b81d279666e61", "59f6c28b159d87c251093e1ff81fe4577a8d455a05762e0eb5c02556bb471491", "a6907c40bb992d9559ac513c3b05cc61dd20edd12a6771a2fc135f2dd911abee", "a685384bed1053535b5233b1e86c43c85482f42c4d49bff0d3effaa4c01caac4", KindCommentAdd},
 		{"issue create preserves v1 and v2 canonical bytes", "plan-v1-issue-create.json", "47a126025aa54194a5bfb74c37b4130715f092a2fb656fe9baa859ea9fe9cb35", "1522e70be785de687c3a4d5e3f7fbf2383297d9a6875debbc3ee0a45b8918ec7", "eeaeb15289578274fc47d830b99478d7f6ab1b8aa6e4294624911acc95b23d30", "1a8acfb8a02b56359dd6ea27a2f849ab334fbc9296ca7c61efcbe0cbe846131c", KindIssueCreate},
-		{"issue update preserves v1 and v2 canonical bytes", "plan-v1-issue-update.json", "7679d02b4215d97305dd0d3c6478f6876bf3b401be1a0828b939b654e552a8dc", "65e421c1367f17f463727b4f5a85365cd215f62f514e66a7aa8454bda1074aff", "95534cf4f811780eeb5f3ac71dfba52285e32c618f743cb8c25fc49c6ce16e75", "99f6b4dd8476a1bb1405ab369c150633caf970acec801451ac133dcffba1334d", KindIssueUpdate},
+		{"issue update preserves v1 and v2 canonical bytes", "plan-v1-issue-update.json", "037c5d5ea1a0f5ada3289f4d2a73564fe5cae21a96ab9a75beb2fe6827317904", "2a45cb2b83f451bf5c46a6c3d8ab721b2ff724f952c2790889c815541a2fb56e", "e7eba6ac58e857c03262f2e31ea13b37f90a2a8e2caa7be1c845477c8fec4d53", "be4a0d17e832ef71893935edfde844fa01b5e7d83113f0068a1b100379fb0afa", KindIssueUpdate},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

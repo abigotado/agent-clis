@@ -140,7 +140,7 @@ func TestCreateSnapshotShapeIsKindExclusive(t *testing.T) {
 				s.Fields = append(s.Fields, f)
 			}
 		}},
-		{"update with project", KindIssueUpdate, func(s *Snapshot) { s.Project = &Project{ID: "0-1", Key: "BGR"} }},
+		{"update with project", KindIssueUpdate, func(s *Snapshot) { s.Project = &Project{ID: "0-1", Key: "DEMO"} }},
 		{"comment with fields", KindCommentAdd, func(s *Snapshot) { s.Fields = []Field{} }},
 		{"unknown kind", KindIssueUpdate, func(s *Snapshot) { s.Kind = "issue.delete" }},
 	}

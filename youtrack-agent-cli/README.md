@@ -146,7 +146,7 @@ release needs an upgrade before using these commands. Select them once:
 youtrack-agent-cli profile defaults set --read work --write work-write --dry-run
 youtrack-agent-cli profile defaults set --read work --write work-write --yes
 youtrack-agent-cli profile defaults show -o json
-youtrack-agent-cli inspect comments --id BGR-1073 --limit 10 --offset 0 -o json
+youtrack-agent-cli inspect comments --id DEMO-1 --limit 10 --offset 0 -o json
 ```
 
 The `inspect` commands use the saved read profile. `operator-write snapshot`,
@@ -208,7 +208,7 @@ profile (or an explicit `--profile`): issue discovery, exact issue/project
 inspection, bounded comments, and project-field schema. No connector is needed.
 
 ```bash
-youtrack-agent-cli inspect issues --query 'project: BGR #Unresolved' --limit 10 --offset 0 -o json
+youtrack-agent-cli inspect issues --query 'project: DEMO #Unresolved' --limit 10 --offset 0 -o json
 ```
 
 Discovery returns compact issue summaries with the same `state_fields` and
@@ -226,7 +226,7 @@ When YouTrack cannot parse `--query` it answers HTTP 400 `invalid_query`, which
 the CLI reports as `QUERY_REJECTED` (exit 2) without echoing the server's text.
 Typical causes are a field or value name the project does not have, or a
 multi-word project, field or value name without braces (`Stage: {In Progress}`).
-Prefer the project short name (`project: BGR`). Fix the query and retry; the
+Prefer the project short name (`project: DEMO`). Fix the query and retry; the
 search itself works. Any other 400 remains `INTERNAL`, because the CLI wrote
 those parameters itself.
 
