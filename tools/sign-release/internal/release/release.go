@@ -57,7 +57,7 @@ func Run(ctx context.Context, r runner.Runner, p Params) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if err := ghAuthStatus(ctx, r, p.GH); err != nil {
+	if err := checkLogin(ctx, r, p.GH, p.Config.Owner()); err != nil {
 		return Result{}, err
 	}
 	// A missing or broken notarytool keychain profile stops the run before any

@@ -70,7 +70,9 @@ type pub struct {
 	failDownload string
 	// failTagReadAfterPatch makes tag reads after the PATCH fail.
 	failTagReadAfterPatch bool
-	failAt                int // the nth command (from 1, counting Run's too) fails; 0 never
+	// listOut replaces the answer of the nth release list; "ERR" fails the command.
+	listOut map[int]string
+	failAt  int // the nth command (from 1, counting Run's too) fails; 0 never
 	// failErr is what the failAt command returns; nil selects errFake.
 	failErr error
 
@@ -92,6 +94,8 @@ type pub struct {
 	published bool
 	tagReads  int
 	relReads  int
+	// readDeadlines records, per release read by ID, whether its context had a deadline.
+	readDeadlines []bool
 	// relReadFail makes the nth release read fail: "error" for a transport
 	// error, "garbage" for an answer that is not JSON.
 	relReadFail map[int]string
@@ -190,6 +194,12 @@ func (p *pub) intercept(argv []string, stdin []byte) ([]byte, []byte, error, boo
 		if p.onList != nil {
 			p.onList(p.lists)
 		}
+		if out, ok := p.listOut[p.lists]; ok {
+			if out == "ERR" {
+				return nil, nil, errFake, true
+			}
+			return []byte(out), nil, nil, true
+		}
 		return nil, nil, nil, false
 	}
 	if p.isTagRef(argv) {
@@ -225,6 +235,12 @@ func (p *pub) intercept(argv []string, stdin []byte) ([]byte, []byte, error, boo
 		return []byte(`{}`), nil, nil, true
 	case len(argv) == 5 && argv[1] == "api" && argv[4] == "repos/"+testRepo+"/releases/"+strconv.Itoa(testRelID):
 		p.relReads++
+		_, hasDeadline := p.s.ctxs[len(p.s.ctxs)-1].Deadline()
+		p.readDeadlines = append(p.readDeadlines, hasDeadline)
+		// A read on a spent context fails, as the real runner's would.
+		if err := p.s.ctxs[len(p.s.ctxs)-1].Err(); err != nil {
+			return nil, nil, err, true
+		}
 		switch p.relReadFail[p.relReads] {
 		case "error":
 			return nil, nil, errFake, true
@@ -450,7 +466,7 @@ func (p *pub) releaseJSON() string {
 
 func (p *pub) console(input string) (Console, *bytes.Buffer) {
 	var out bytes.Buffer
-	return Console{In: strings.NewReader(input), Out: &out}, &out
+	return Console{Term: termFor(input), Out: &out}, &out
 }
 
 const goodAnswers = testTag + "\n" + testTag + "\n"

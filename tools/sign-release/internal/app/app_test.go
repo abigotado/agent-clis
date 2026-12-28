@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -21,7 +22,19 @@ const (
 	testGH      = "/opt/test/bin/gh"
 	testCertSHA = "7b35c316aa0000000000000000000000000a8531"
 	sentinel    = "ghp_SENTINEL_TOKEN_VALUE"
+	// testOwnerToken is what the fake `gh auth token --user abigotado` prints.
+	testOwnerToken = "ghp_OWNER_TOKEN_5f1c9a"
 )
+
+// isTokenCommand reports whether argv is the owner token lookup.
+func isTokenCommand(argv []string) bool {
+	return len(argv) == 7 && slices.Equal(argv[1:], []string{"auth", "token", "--hostname", "github.com", "--user", "abigotado"})
+}
+
+// isLoginCommand reports whether argv is the owner login check.
+func isLoginCommand(argv []string) bool {
+	return slices.Equal(argv[1:], []string{"api", "--hostname", "github.com", "--jq", ".login", "user"})
+}
 
 type recorder struct {
 	calls [][]string
@@ -29,10 +42,16 @@ type recorder struct {
 	// reply, when set, answers a call instead of err: it lets a test script a
 	// few commands and stop the run at the first one it does not know.
 	reply func(argv []string) ([]byte, error)
+	// tokenOut and tokenErr answer the owner token lookup before reply.
+	tokenOut []byte
+	tokenErr error
 }
 
 func (r *recorder) Run(_ context.Context, argv []string, _ []byte) ([]byte, []byte, error) {
 	r.calls = append(r.calls, slices.Clone(argv))
+	if isTokenCommand(argv) {
+		return r.tokenOut, nil, r.tokenErr
+	}
 	if r.reply != nil {
 		stdout, err := r.reply(argv)
 		return stdout, nil, err
@@ -48,11 +67,14 @@ type harness struct {
 
 	lookups, symlinks, runners, workdirs int
 	locks, unlocks, homes                int
+	terminals, termClosed                int
+	termErr                              error
 	lockRepo, lockTag                    string
 	lockErr                              error
 	home                                 string
 	homeErr                              error
 	gotEnv                               []string
+	envs, programs                       [][]string
 	gotPrograms                          []string
 	gotMax                               int64
 	rec                                  *recorder
@@ -96,7 +118,7 @@ func newHarness(t *testing.T, args ...string) *harness {
 	h := &harness{
 		t:        t,
 		out:      &bytes.Buffer{},
-		rec:      &recorder{err: errors.New("stop here")},
+		rec:      &recorder{err: errors.New("stop here"), tokenOut: []byte(testOwnerToken + "\n")},
 		lookPath: "/usr/local/bin/gh",
 		home:     "/Users/account",
 		resolved: testGH,
@@ -139,6 +161,8 @@ func newHarness(t *testing.T, args ...string) *harness {
 		NewRunner: func(maxStdout int64, env []string, programs ...string) (runner.Runner, error) {
 			h.runners++
 			h.gotMax, h.gotEnv, h.gotPrograms = maxStdout, slices.Clone(env), slices.Clone(programs)
+			h.envs = append(h.envs, slices.Clone(env))
+			h.programs = append(h.programs, slices.Clone(programs))
 			if h.newRunnerErr != nil {
 				return nil, h.newRunnerErr
 			}
@@ -148,7 +172,13 @@ func newHarness(t *testing.T, args ...string) *harness {
 			h.workdirs++
 			return os.MkdirTemp(t.TempDir(), "work") // 0700, as the real seam makes it
 		},
-		Stdin:  strings.NewReader(""),
+		OpenTerminal: func() (Terminal, error) {
+			h.terminals++
+			if h.termErr != nil {
+				return nil, h.termErr
+			}
+			return &fakeTerminal{h: h}, nil
+		},
 		Stderr: h.out,
 	}
 	return h
@@ -171,13 +201,24 @@ func TestMainBuildsTheRunnerFromMinimalEnv(t *testing.T) {
 	if code := h.run(); code != ExitFailure {
 		t.Fatalf("Main() = %d, want %d (the fake runner stops the run)", code, ExitFailure)
 	}
-	if want := runner.MinimalEnv(h.environ, h.home); !slices.Equal(h.gotEnv, want) {
-		t.Fatalf("runner env = %q, want MinimalEnv of the parent = %q", h.gotEnv, want)
+	minimal := runner.MinimalEnv(h.environ, h.home)
+	if !slices.Equal(h.gotEnv, minimal) {
+		t.Fatalf("runner env = %q, want MinimalEnv of the parent = %q", h.gotEnv, minimal)
+	}
+	if !slices.Equal(h.envs[0], minimal) {
+		t.Fatalf("token lookup runner env = %q, want exactly MinimalEnv = %q", h.envs[0], minimal)
+	}
+	// The token lookup runner and the run's gh runner differ only by the token.
+	if want := append(slices.Clone(minimal), "GH_TOKEN="+testOwnerToken); !slices.Equal(h.envs[1], want) {
+		t.Fatalf("gh runner env = %q, want %q", h.envs[1], want)
 	}
 	if !slices.Contains(h.gotEnv, "HOME=/Users/account") {
 		t.Fatalf("runner env %q lacks HOME from the account lookup", h.gotEnv)
 	}
 	for _, kv := range h.gotEnv {
+		if kv == "GH_TOKEN="+testOwnerToken {
+			continue
+		}
 		for _, banned := range []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_HOST", "HTTPS_PROXY", "GH_REPO", "GH_CONFIG_DIR", "XDG_CONFIG_HOME", "/evil", sentinel} {
 			if strings.Contains(kv, banned) {
 				t.Fatalf("runner env holds %q", kv)
@@ -207,8 +248,8 @@ func TestMainKeepsCredentialVariablesOutOfEveryCommand(t *testing.T) {
 	}
 	h.rec.reply = func(argv []string) ([]byte, error) {
 		switch {
-		case slices.Contains(argv, "auth"):
-			return nil, nil
+		case isLoginCommand(argv):
+			return []byte("abigotado\n"), nil
 		case slices.Contains(argv, "notarytool") && slices.Contains(argv, "history"):
 			return []byte(`{"history":[]}`), nil
 		}
@@ -239,17 +280,20 @@ func TestMainKeepsCredentialVariablesOutOfEveryCommand(t *testing.T) {
 		t.Fatalf("Main() = %d, want %d (the fake runner stops the run at the release lookup)", code, ExitFailure)
 	}
 
-	// How far the run got: gh login, notarytool history, then the first call
-	// of the release lookup that the fake refuses.
-	if len(h.rec.calls) != 3 {
-		t.Fatalf("commands = %q, want gh auth status, notarytool history and one release lookup", h.rec.calls)
+	// How far the run got: the token lookup, the gh login check, notarytool
+	// history, then the first call of the release lookup that the fake refuses.
+	if len(h.rec.calls) != 4 {
+		t.Fatalf("commands = %q, want the token lookup, the gh login check, notarytool history and one release lookup", h.rec.calls)
 	}
 	wantHistory := []string{"/usr/bin/xcrun", "notarytool", "history", "--keychain-profile", profile, "--output-format", "json"}
-	if !slices.Equal(h.rec.calls[1], wantHistory) {
-		t.Fatalf("second command = %q, want %q", h.rec.calls[1], wantHistory)
+	if !slices.Equal(h.rec.calls[2], wantHistory) {
+		t.Fatalf("third command = %q, want %q", h.rec.calls[2], wantHistory)
 	}
 
 	for _, kv := range h.gotEnv {
+		if kv == "GH_TOKEN="+testOwnerToken {
+			continue // the owner's own token, never the parent's
+		}
 		for _, name := range names {
 			if strings.HasPrefix(kv, name+"=") {
 				t.Errorf("runner env holds %s", name)
@@ -410,23 +454,22 @@ func TestMainLocksBeforeAnyGHCall(t *testing.T) {
 func TestMainBuildsTheRunnerForGHCodesignAndXcrunOnly(t *testing.T) {
 	h := newHarness(t, "youtrack-agent-cli", "0.13.0")
 	h.run()
-	if want := []string{testGH, "/usr/bin/codesign", "/usr/bin/xcrun"}; !slices.Equal(h.gotPrograms, want) {
-		t.Fatalf("programs = %q, want %q", h.gotPrograms, want)
+	if want := [][]string{{testGH}, {testGH}, {"/usr/bin/codesign", "/usr/bin/xcrun"}}; !slices.EqualFunc(h.programs, want, slices.Equal[[]string]) {
+		t.Fatalf("programs per runner = %q, want %q", h.programs, want)
 	}
 	if h.gotMax < release.DefaultLimits().MaxArchive {
 		t.Fatalf("stdout bound %d is under the archive bound %d", h.gotMax, release.DefaultLimits().MaxArchive)
 	}
-	if h.lookups != 1 || h.symlinks != 1 || h.runners != 1 || h.workdirs != 1 {
-		t.Fatalf("lookups=%d symlinks=%d runners=%d workdirs=%d, want one each", h.lookups, h.symlinks, h.runners, h.workdirs)
+	if h.lookups != 1 || h.symlinks != 1 || h.runners != 3 || h.workdirs != 1 {
+		t.Fatalf("lookups=%d symlinks=%d runners=%d workdirs=%d, want one each and three runners (token lookup, gh, codesign and xcrun)", h.lookups, h.symlinks, h.runners, h.workdirs)
 	}
 }
 
-func TestMainStartsWithGHAuthStatus(t *testing.T) {
+func TestMainStartsWithTheOwnerTokenThenTheLoginCheck(t *testing.T) {
 	h := newHarness(t, "youtrack-agent-cli", "0.13.0")
 	h.run()
-	want := []string{testGH, "auth", "status", "--hostname", "github.com"}
-	if len(h.rec.calls) != 1 || !slices.Equal(h.rec.calls[0], want) {
-		t.Fatalf("commands = %q, want exactly %q", h.rec.calls, want)
+	if len(h.rec.calls) != 2 || !isTokenCommand(h.rec.calls[0]) || !isLoginCommand(h.rec.calls[1]) {
+		t.Fatalf("commands = %q, want the owner token lookup and then the login check", h.rec.calls)
 	}
 }
 
@@ -540,3 +583,10 @@ func TestMainRequiresEveryDependency(t *testing.T) {
 	}
 	h.wantNoMachineAccess()
 }
+
+// fakeTerminal is a terminal the run opens and must close.
+type fakeTerminal struct{ h *harness }
+
+func (f *fakeTerminal) Read([]byte) (int, error) { return 0, io.EOF }
+func (f *fakeTerminal) Flush() error             { return nil }
+func (f *fakeTerminal) Close() error             { f.h.termClosed++; return nil }

@@ -353,3 +353,11 @@ func ExpandName(template, version string) (string, error) {
 	}
 	return strings.Replace(template, VersionPlaceholder, version, 1), nil
 }
+
+// Owner is the account that owns Repository: the part before the slash. The
+// tool takes its GitHub token from this account and refuses any other login.
+// Call it on a validated Config.
+func (c Config) Owner() string {
+	owner, _, _ := strings.Cut(c.Repository, "/")
+	return owner
+}

@@ -52,32 +52,47 @@ func checkImmutable(ctx context.Context, r runner.Runner, gh string, pl plan) er
 	return nil
 }
 
-// prompter asks the operator to type the tag. It owns one buffered reader for
-// the whole run, so the second answer is not swallowed by the first read.
+// Terminal is the operator's controlling terminal. Read returns what the
+// operator typed, one line per call as a terminal delivers it; Flush discards
+// every byte typed but not yet read.
+type Terminal interface {
+	io.Reader
+	Flush() error
+}
+
+// prompter asks the operator to type the tag on the terminal. Input that was
+// already waiting when a question appears (a key pressed over a Keychain
+// dialog, a command typed into the same pane) is discarded first, so only what
+// is typed after the question counts as an answer.
 type prompter struct {
-	in  *bufio.Reader
-	out io.Writer
+	term Terminal
+	out  io.Writer
 }
 
 const maxAnswer = 1024
 
-func newPrompter(in io.Reader, out io.Writer) *prompter {
-	return &prompter{in: bufio.NewReaderSize(in, maxAnswer), out: out}
+func newPrompter(term Terminal, out io.Writer) *prompter {
+	return &prompter{term: term, out: out}
 }
 
 // maxTries bounds how often one prompt is repeated after a wrong answer.
 const maxTries = 3
 
-// confirm prints question and requires the answer to equal tag exactly, with
-// no trimming but the line end. A wrong answer asks again, up to maxTries
-// answers in all; running out of input or an answer longer than the line
-// bound refuses at once.
+// confirm flushes the pending input, prints question and requires the answer to
+// equal tag exactly, with no trimming but the line end. A wrong answer asks
+// again (after another flush), up to maxTries answers in all; running out of
+// input or an answer longer than the line bound refuses at once.
 func (p *prompter) confirm(question, tag string) error {
 	for try := 1; ; try++ {
+		if err := p.term.Flush(); err != nil {
+			return fmt.Errorf("discard the pending terminal input: %w", err)
+		}
 		if _, err := io.WriteString(p.out, question); err != nil {
 			return fmt.Errorf("write the prompt: %w", err)
 		}
-		line, err := p.in.ReadSlice('\n')
+		// A new reader per question: nothing read ahead of an earlier answer
+		// can survive into this one.
+		line, err := bufio.NewReaderSize(p.term, maxAnswer).ReadSlice('\n')
 		switch {
 		case errors.Is(err, bufio.ErrBufferFull):
 			return refuse(StepConfirm, "the answer is longer than %d bytes", maxAnswer)
@@ -120,10 +135,12 @@ type assetDetail struct {
 	Digest string `json:"digest"`
 }
 
+// releaseDetail is a release read by ID. readRelease guarantees Draft is set,
+// so a missing or null field is never taken for "published".
 type releaseDetail struct {
 	ID        int64         `json:"id"`
 	TagName   string        `json:"tag_name"`
-	Draft     bool          `json:"draft"`
+	Draft     *bool         `json:"draft"`
 	Immutable *bool         `json:"immutable"`
 	Assets    []assetDetail `json:"assets"`
 }
@@ -138,6 +155,9 @@ func readRelease(ctx context.Context, r runner.Runner, gh string, pl plan, id in
 	var rel releaseDetail
 	if err := json.Unmarshal(stdout, &rel); err != nil {
 		return releaseDetail{}, fmt.Errorf("decode release %d: %w", id, err)
+	}
+	if rel.Draft == nil {
+		return releaseDetail{}, fmt.Errorf("decode release %d: the draft field is missing or not a boolean", id)
 	}
 	if rel.ID != id {
 		return releaseDetail{}, refuse(step, "release read answered for id %d, want %d", rel.ID, id)
@@ -224,7 +244,12 @@ func checkIdentity(ctx context.Context, r runner.Runner, gh string, pl plan, id 
 			draft = rel.Draft
 		}
 	}
-	if len(ids) != 1 || ids[0] != id {
+	for _, other := range ids {
+		if other != id {
+			return &idConflict{refuse(StepUpload, "%s the releases with the tag %q have the IDs %v, want exactly the pinned release %d", when, pl.tag, ids, id).(*Refusal)}
+		}
+	}
+	if len(ids) != 1 {
 		return refuse(StepUpload, "%s the releases with the tag %q have the IDs %v, want exactly the pinned release %d", when, pl.tag, ids, id)
 	}
 	if !draft {
@@ -232,6 +257,14 @@ func checkIdentity(ctx context.Context, r runner.Runner, gh string, pl plan, id 
 	}
 	return nil
 }
+
+// idConflict marks a release list in which the tag carries a release ID other
+// than the pinned one. It only adds a sentence to the report after the upload;
+// it never decides whether the pinned release is read.
+type idConflict struct{ *Refusal }
+
+// Unwrap lets errors.As still find the Refusal.
+func (e *idConflict) Unwrap() error { return e.Refusal }
 
 // recheckFiles requires every file of the upload set to still hold the bytes
 // the tool built and verified. gh reads the files itself, so this is the last
@@ -266,7 +299,7 @@ func checkTag(ctx context.Context, r runner.Runner, gh string, pl plan, commit s
 func publish(ctx context.Context, r runner.Runner, gh string, pl plan, id int64) error {
 	argv := []string{gh, "api", "--hostname", ghHost, "-X", "PATCH", "repos/" + pl.repo + "/releases/" + strconv.FormatInt(id, 10), "--input", "-"}
 	if _, _, err := r.Run(ctx, argv, []byte(publishBody)); err != nil {
-		return refuse(StepPublish, "the publishing PATCH did not complete (%v); the release %d may or may not be published; read it with gh before doing anything else, and never retry blindly", err, id)
+		return refuse(StepPublish, "the publishing PATCH did not complete (%v) for release %d; never retry it blindly", err, id)
 	}
 	return nil
 }

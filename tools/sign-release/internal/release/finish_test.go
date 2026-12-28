@@ -405,6 +405,7 @@ func TestFinishRefusesAWrongTypedTag(t *testing.T) {
 			_, err := p.finish(tt.input)
 			wantRefusal(t, err, StepConfirm, "")
 			wantNoPatch(t, p)
+			// A declined second confirmation uploads nothing more.
 			wantUploads := 1
 			if tt.wantFirst {
 				wantUploads = 0
@@ -423,17 +424,17 @@ func TestPromptIsBounded(t *testing.T) {
 		name    string
 		input   string
 		wantErr bool
-		left    string // input left unread
+		left    []string // lines left unread
 	}{
-		{"right at once", testTag + "\nrest", false, "rest"},
-		{"right on the second try", "x\n" + testTag + "\nrest", false, "rest"},
-		{"right on the third try", "x\ny\n" + testTag + "\nrest", false, "rest"},
-		{"three wrong answers", "x\ny\nz\n" + testTag + "\n", true, testTag + "\n"},
+		{"right at once", testTag + "\nrest", false, []string{"rest"}},
+		{"right on the second try", "x\n" + testTag + "\nrest", false, []string{"rest"}},
+		{"right on the third try", "x\ny\n" + testTag + "\nrest", false, []string{"rest"}},
+		{"three wrong answers", "x\ny\nz\n" + testTag + "\n", true, []string{testTag + "\n"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var out bytes.Buffer
-			in := strings.NewReader(tt.input)
+			in := termFor(tt.input)
 			pr := newPrompter(in, &out)
 			err := pr.confirm("tag? ", testTag)
 			if tt.wantErr {
@@ -441,9 +442,8 @@ func TestPromptIsBounded(t *testing.T) {
 			} else if err != nil {
 				t.Fatalf("confirm() error = %v", err)
 			}
-			rest, rerr := io.ReadAll(pr.in)
-			if rerr != nil || string(rest) != tt.left {
-				t.Fatalf("unread input = %q (err %v), want %q", rest, rerr, tt.left)
+			if !slices.Equal(in.typed, tt.left) {
+				t.Fatalf("unread input = %q, want %q", in.typed, tt.left)
 			}
 		})
 	}
@@ -549,7 +549,7 @@ func TestFinishChecksTheReleaseAfterTheUpload(t *testing.T) {
 			}
 			_, err := p.finish(goodAnswers)
 			wantRefusal(t, err, StepUpload, tt.substr)
-			if p.uploadCount() != 1 {
+			if p.uploadCount() != 1 { // the signed files only
 				t.Fatalf("%d uploads ran, want 1", p.uploadCount())
 			}
 			wantNoPatch(t, p)
@@ -673,7 +673,7 @@ func TestFinishPublishFailureDoesNotRetry(t *testing.T) {
 	}
 	c, _ := p.console(goodAnswers)
 	_, err = Finish(t.Context(), p.s, p.s.params, res, c)
-	wantRefusal(t, err, StepPublish, "may or may not be published")
+	wantRefusal(t, err, StepPublish, "the publishing PATCH did not complete")
 	if patchAt != 1 {
 		t.Fatalf("%d PATCH commands, want exactly one", patchAt)
 	}
@@ -856,55 +856,8 @@ func TestVerifyUsesTheBareExpression(t *testing.T) {
 	}
 }
 
-const restoreNote = "no attestation covers"
-
-func TestFinishNamesTheRecoveryAfterAnUpload(t *testing.T) {
-	zeros := "sha256:" + strings.Repeat("0", 64)
-	tests := []struct {
-		name  string
-		setup func(p *pub)
-		input string
-	}{
-		{"gh upload fails after storing files", func(p *pub) { p.uploadErr, p.uploadApplied = exitErr(1), true }, goodAnswers},
-		{"digest mismatch", func(p *pub) {
-			p.tweak = func(read int, rel map[string]any) {
-				if read == 1 {
-					setAsset(rel, p.s.darwin[0], "digest", zeros)
-				}
-			}
-		}, goodAnswers},
-		{"release read fails", func(p *pub) { p.relReadFail = map[int]string{1: "error"} }, goodAnswers},
-		{"tag moved after the upload", func(p *pub) { p.moveTagAtRead = 2 }, goodAnswers},
-		{"tag moved while the operator typed", func(p *pub) { p.moveTagAtRead = 3 }, goodAnswers},
-		{"second confirmation refused three times", func(p *pub) {}, testTag + "\n" + wrongTimes("no", 3)},
-		{"still a draft after the PATCH", func(p *pub) {
-			p.tweak = func(read int, rel map[string]any) {
-				if read == 3 {
-					rel["draft"] = true
-				}
-			}
-		}, goodAnswers},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			p := newPub(t)
-			tt.setup(p)
-			_, err := p.finish(tt.input)
-			if err == nil {
-				t.Fatal("Finish() error = nil")
-			}
-			work := p.s.params.WorkDir
-			for _, want := range []string{restoreNote, work, p.s.checksum, "--clobber", "re-run will refuse", "gh release upload " + testTag, "--repo github.com/" + testRepo} {
-				if !strings.Contains(err.Error(), want) {
-					t.Fatalf("error %q lacks %q", err, want)
-				}
-			}
-		})
-	}
-}
-
-// TestFinishNamesNoRecoveryOutsideTheUploadWindow shows the restore advice is
-// only for the window in which the draft holds signed assets.
+// TestFinishNamesNoRecoveryOutsideTheUploadWindow shows the draft recovery
+// text is only for the window in which the draft holds signed assets.
 func TestFinishNamesNoRecoveryOutsideTheUploadWindow(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -923,8 +876,8 @@ func TestFinishNamesNoRecoveryOutsideTheUploadWindow(t *testing.T) {
 			if err == nil {
 				t.Fatal("Finish() error = nil")
 			}
-			if strings.Contains(err.Error(), restoreNote) {
-				t.Fatalf("error %q gives restore advice outside the upload window", err)
+			if strings.Contains(err.Error(), draftNote) {
+				t.Fatalf("error %q gives draft recovery outside the upload window", err)
 			}
 		})
 	}
@@ -932,7 +885,7 @@ func TestFinishNamesNoRecoveryOutsideTheUploadWindow(t *testing.T) {
 
 func TestFinishAdviceAfterThePatchDependsOnTheRead(t *testing.T) {
 	const nextPatch = "cut the next patch version"
-	readFirst := "read release 4242 with gh before doing anything else"
+	readFirst := "inspect release 4242 in the GitHub UI before doing anything else"
 	tests := []struct {
 		name     string
 		setup    func(p *pub)
@@ -975,14 +928,14 @@ func TestFinishAdviceAfterThePatchDependsOnTheRead(t *testing.T) {
 // TestFinishDigestFallbackDownloadFailure covers the digest field missing and
 // the download that replaces it exiting non-zero. The run is not a refusal of
 // the assets: it could not read them. Before the PATCH that is a plain error
-// with the restore note; after it, the advice is to read the release first.
+// with the recovery note; after it, the advice is to read the release first.
 func TestFinishDigestFallbackDownloadFailure(t *testing.T) {
 	t.Run("before the PATCH", func(t *testing.T) {
 		p := newPub(t)
 		p.noDigest, p.failDownload = true, "beforePatch"
 		_, err := p.finish(goodAnswers)
-		if err == nil || !strings.Contains(err.Error(), "download asset") || !strings.Contains(err.Error(), restoreNote) {
-			t.Fatalf("Finish() error = %v, want a download error with the restore note", err)
+		if err == nil || !strings.Contains(err.Error(), "download asset") || !strings.Contains(err.Error(), "no attestation covers") {
+			t.Fatalf("Finish() error = %v, want a download error with the recovery note", err)
 		}
 		var ref *Refusal
 		if errors.As(err, &ref) {
@@ -998,7 +951,7 @@ func TestFinishDigestFallbackDownloadFailure(t *testing.T) {
 			t.Fatal("Finish() error = nil")
 		}
 		msg := err.Error()
-		if !strings.Contains(msg, "read release 4242 with gh before doing anything else") || strings.Contains(msg, "cut the next patch version") {
+		if !strings.Contains(msg, "inspect release 4242 in the GitHub UI before doing anything else") || strings.Contains(msg, "cut the next patch version") {
 			t.Fatalf("error %q, want the read-first advice and no next-patch advice", msg)
 		}
 		if p.patchCount() != 1 {
@@ -1007,9 +960,10 @@ func TestFinishDigestFallbackDownloadFailure(t *testing.T) {
 	})
 }
 
-// TestFinishPatchFailureNamesTheRestore shows a failed PATCH keeps its
-// "may or may not be published" message and adds how to restore a draft.
-func TestFinishPatchFailureNamesTheRestore(t *testing.T) {
+// TestFinishPatchFailureReportsADraft shows a failed PATCH keeps its "may or
+// may not be published" message and, when the release is still a draft, adds
+// the by-hand recovery; nothing is uploaded again.
+func TestFinishPatchFailureReportsADraft(t *testing.T) {
 	p := newPub(t)
 	res, err := p.s.run()
 	if err != nil {
@@ -1023,18 +977,14 @@ func TestFinishPatchFailureNamesTheRestore(t *testing.T) {
 	}
 	c, _ := p.console(goodAnswers)
 	_, err = Finish(t.Context(), p.s, p.s.params, res, c)
-	wantRefusal(t, err, StepPublish, "may or may not be published")
-	for _, want := range []string{
-		"read it with gh", "if it is still a draft", "restore the originals from " + p.s.params.WorkDir, p.s.checksum,
-		"gh release upload " + testTag + " <files> --clobber --repo github.com/" + testRepo, "then run again",
-	} {
+	wantRefusal(t, err, StepPublish, "the publishing PATCH did not complete")
+	for _, want := range []string{"never retry it blindly", draftNote} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("error %q lacks %q", err, want)
 		}
 	}
-	// The draft-state sentence of the upload-window note is not true here.
-	if strings.Contains(err.Error(), restoreNote) {
-		t.Fatalf("error %q claims the draft carries unattested assets", err)
+	if len(p.uploads) != 1 {
+		t.Fatalf("%d uploads ran, want only the signed files", len(p.uploads))
 	}
 }
 
@@ -1085,11 +1035,6 @@ func TestFinishChecksTheReleaseIdentityAroundTheUpload(t *testing.T) {
 				p.s.rel.Draft = false
 			}
 		}, 0, "not a draft"},
-		{"tag vanished after the upload", func(p *pub, n int) {
-			if n == 3 {
-				p.s.rel.TagName = "other"
-			}
-		}, 1, "have the IDs []"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1110,11 +1055,14 @@ func TestFinishChecksTheReleaseIdentityAroundTheUpload(t *testing.T) {
 			if strings.Contains(msg, "now carries") {
 				t.Fatalf("error %q claims the pinned release carries the signed assets", msg)
 			}
-			if tt.wantUploads == 1 && !strings.Contains(msg, "not proven that release 4242 took the files") {
-				t.Fatalf("error %q lacks the unproven-target note", msg)
+			if tt.wantUploads == 1 && !strings.Contains(msg, draftNote) {
+				t.Fatalf("error %q lacks the state read after the upload", msg)
 			}
-			if tt.wantUploads == 0 && strings.Contains(msg, restoreNote) {
-				t.Fatalf("error %q gives restore advice before anything was uploaded", msg)
+			if tt.wantUploads == 1 && !strings.Contains(msg, "not known which release took the files") {
+				t.Fatalf("error %q lacks the unknown-target note", msg)
+			}
+			if tt.wantUploads == 0 && strings.Contains(msg, draftNote) {
+				t.Fatalf("error %q gives draft recovery before anything was uploaded", msg)
 			}
 		})
 	}
@@ -1130,6 +1078,16 @@ func TestFinishNamesBothIDsOfASecondDraft(t *testing.T) {
 	_, err := p.finish(goodAnswers)
 	if err == nil || !strings.Contains(err.Error(), "[777 4242]") && !strings.Contains(err.Error(), "[4242 777]") {
 		t.Fatalf("Finish() error = %v, want both IDs 4242 and 777", err)
+	}
+	// The sole-release condition and "keep all of them and stop" come before
+	// the step that deletes the pinned draft, so the delete cannot be read as
+	// applying to the other release.
+	msg := err.Error()
+	only := strings.Index(msg, "confirm that release 4242 is the only one")
+	stop := strings.Index(msg, "keep all of them and stop")
+	del := strings.Index(msg, "delete release 4242, the pinned draft")
+	if only < 0 || stop < only || del < stop {
+		t.Fatalf("error %q: want the sole-release check, then keep-and-stop, then the delete step", msg)
 	}
 }
 
@@ -1186,10 +1144,10 @@ func TestFinishChecksTheReleaseJustBeforeThePatch(t *testing.T) {
 			}
 		}, StepPublish, "was replaced"},
 		{"immutable releases turned off", func(p *pub) {
-			p.immutableOutAt = map[int]string{2: `{"enabled":false}`}
+			p.immutableOutAt = map[int]string{2: `{"enabled":false}`, 3: `{"enabled":false}`}
 		}, StepImmutable, "immutable releases"},
 		{"immutable releases answer without enabled", func(p *pub) {
-			p.immutableOutAt = map[int]string{2: `{"message":"Forbidden"}`}
+			p.immutableOutAt = map[int]string{2: `{"message":"Forbidden"}`, 3: `{"message":"Forbidden"}`}
 		}, StepImmutable, "immutable releases"},
 	}
 	for _, tt := range tests {
@@ -1199,8 +1157,9 @@ func TestFinishChecksTheReleaseJustBeforeThePatch(t *testing.T) {
 			_, err := p.finish(goodAnswers)
 			wantRefusal(t, err, tt.step, tt.reason)
 			wantNoPatch(t, p)
-			if !strings.Contains(err.Error(), restoreNote) {
-				t.Fatalf("error %q lacks the restore note", err)
+			// Nothing is uploaded again: the by-hand steps are printed instead.
+			if !strings.Contains(err.Error(), draftNote) {
+				t.Fatalf("error %q lacks %q", err, draftNote)
 			}
 		})
 	}
@@ -1213,6 +1172,8 @@ type tamperingReader struct {
 	fn   func()
 	done bool
 }
+
+func (r *tamperingReader) Flush() error { return nil }
 
 func (r *tamperingReader) Read(b []byte) (int, error) {
 	if !r.done {
@@ -1252,13 +1213,13 @@ func TestFinishRefusesAFileChangedBeforeTheUpload(t *testing.T) {
 				t.Fatalf("Run() error = %v", err)
 			}
 			path := filepath.Join(p.s.params.WorkDir, "signed", tt.file(p))
-			in := &tamperingReader{in: strings.NewReader(goodAnswers), fn: func() {
+			in := &tamperingReader{in: termFor(goodAnswers), fn: func() {
 				if err := tt.change(p, path); err != nil {
 					t.Errorf("tamper with %s: %v", path, err)
 				}
 			}}
 			var out bytes.Buffer
-			_, err = Finish(t.Context(), p.s, p.s.params, res, Console{In: in, Out: &out})
+			_, err = Finish(t.Context(), p.s, p.s.params, res, Console{Term: in, Out: &out})
 			wantRefusal(t, err, StepUpload, "")
 			if p.uploadCount() != 0 {
 				t.Fatalf("%d uploads ran with a changed file", p.uploadCount())
@@ -1267,3 +1228,6 @@ func TestFinishRefusesAFileChangedBeforeTheUpload(t *testing.T) {
 		})
 	}
 }
+
+// draftNote marks the by-hand draft recovery in an error.
+const draftNote = "is still a draft that may hold signed darwin assets"
