@@ -26,7 +26,12 @@ The operator answers one Keychain prompt per binary: choose Allow, never
 Always Allow. The operator also types the release tag twice, once before the
 upload and once before the publish. Both answers are read from the controlling
 terminal (/dev/tty) after discarding pending input; without one the tool
-refuses. If the publish does not happen, nothing is uploaded again: the tool
-reads the release once and says whether it is a draft, public or unknown.
+refuses. From the start of the upload through a failed PATCH, if the publish
+does not happen, nothing is uploaded again: the tool reads the release once and
+says whether it is a draft, public or unknown.
+
+The owner's token is read once per run. If it expires or is revoked while you
+answer the prompts, nothing is published and the tool may report "release state
+unknown": check the release on GitHub, then sign in again.
 `
 }

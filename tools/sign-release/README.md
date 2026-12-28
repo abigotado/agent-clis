@@ -64,6 +64,10 @@ but does not claim protection against such a process.
   and the run refuses unless `gh api user --jq .login` prints the owner under
   that token. If the owner is not logged in, the tool says to run
   `gh auth login` as the owner and stops before any other command.
+  The token is read once per run and reused for every `gh` call. If it expires
+  or is revoked while you answer the prompts, nothing is published, the tool may
+  report "release state unknown", and you check the release on GitHub and sign
+  in again.
   The tool starts `gh` with a minimal environment: `PATH`,
   `TMPDIR`, `USER`, the locale, and a `HOME` taken from the account database
   (not from the `HOME` variable). A `GH_TOKEN` or `GITHUB_TOKEN` in your own
@@ -266,7 +270,7 @@ afterwards.
   timeout Apple may still be processing it, and
   `xcrun notarytool history --keychain-profile agent-clis-notary` lists it.
   Fix the cause and run again.
-- **After the upload, before the publish (steps 13 to 16).** The draft may now
+- **From the start of the upload through a failed PATCH (steps 13 to 16).** The draft may now
   carry signed darwin assets that no attestation covers, and the tool will not
   put anything back: it uploads nothing more. A declined second confirmation,
   a failed check, a tag that moved and a failed PATCH all end this way. The
@@ -275,7 +279,9 @@ afterwards.
 
   - **Still a draft.** Recover by hand, in this order:
     1. In the GitHub UI, list the releases carrying the tag and confirm that
-       the pinned draft (the release ID the error names) is the only one. If
+       the pinned draft (the release ID the error names) is the only one. The
+       Releases page has no tag filter and shows a draft under an
+       "untagged-…" name, so open each release and read its tag. If
        another release carries the tag, delete nothing, keep all of them and
        stop: the workflow's draft step refuses while any release exists for
        the tag.
@@ -286,11 +292,13 @@ afterwards.
     3. Otherwise delete the pinned draft, by its release ID, in the GitHub UI.
     4. Use **Re-run all jobs** on that release run. The workflow
        (`.github/workflows/release.yaml`) runs only on a push of the tag (its
-       `on:` block); its "Create the draft" step refuses only while a release
-       for the tag exists and otherwise runs `gh release create --draft`, so
-       with the old draft gone CI builds a clean one. The tag must still point
-       at the run's commit (the "Reverify the tag against main" and "Create the
-       draft" steps check it).
+       `on:` block). Its "Create the draft" step refuses while a release for
+       the tag exists and while the `youtrack-agent-cli/CHANGELOG.md` section
+       for the version is missing, duplicated or empty; otherwise it runs
+       `gh release create --draft`. Deleting the old draft clears the
+       existing-release check, so CI builds a clean one. The tag must still
+       point at the run's commit (the "Reverify the tag against main" and
+       "Create the draft" steps check it).
     5. Run the tool again.
   - **Public.** Stop. Inspect the release in the GitHub UI and upload nothing:
     published assets cannot be changed. Cut the next patch version if they are
@@ -299,7 +307,8 @@ afterwards.
     answered without a boolean `draft`). Stop, inspect the release in the GitHub
     UI and upload nothing.
 
-  Every failure after the upload reads the release once, with no exception: an
+  Every failure from the start of the upload through a failed PATCH reads the
+  release once, with no exception: an
   unreadable list, an empty one, a list without the tag and a release-ID
   conflict (the list shows another release, or none, carrying the tag) all get
   the state above. When the tag carries a release ID other than the pinned one,

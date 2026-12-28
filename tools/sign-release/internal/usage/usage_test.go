@@ -45,7 +45,11 @@ func TestTextStatesTheOperatorContract(t *testing.T) {
 		want string
 	}{
 		{name: "gh uses the owner's stored login", want: "gh must hold a stored login for the repository owner"},
-		{name: "the owner token goes to gh as GH_TOKEN", want: "gh auth token --user <owner>"},
+		{name: "the owner token is looked up for the owner", want: "gh auth token --user <owner>"},
+		{name: "the owner token goes to gh as GH_TOKEN", want: "own gh commands as GH_TOKEN"},
+		{name: "the token is read once per run", want: "The owner's token is read once per run"},
+		{name: "an expired token publishes nothing", want: "nothing is published and the tool may report \"release state\nunknown\""},
+		{name: "the no-upload promise is scoped", want: "From the start of the upload through a failed PATCH"},
 		{name: "the active gh account is left alone", want: "never reads or changes the active gh account"},
 		{name: "the tag is typed on the terminal", want: "read from the controlling\nterminal (/dev/tty)"},
 		{name: "nothing is uploaded again", want: "nothing is uploaded again"},
