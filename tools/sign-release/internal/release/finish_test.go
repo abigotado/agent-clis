@@ -1079,6 +1079,16 @@ func TestFinishNamesBothIDsOfASecondDraft(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "[777 4242]") && !strings.Contains(err.Error(), "[4242 777]") {
 		t.Fatalf("Finish() error = %v, want both IDs 4242 and 777", err)
 	}
+	// The sole-release condition and "keep all of them and stop" come before
+	// the step that deletes the pinned draft, so the delete cannot be read as
+	// applying to the other release.
+	msg := err.Error()
+	only := strings.Index(msg, "confirm that release 4242 is the only one")
+	stop := strings.Index(msg, "keep all of them and stop")
+	del := strings.Index(msg, "delete release 4242, the pinned draft")
+	if only < 0 || stop < only || del < stop {
+		t.Fatalf("error %q: want the sole-release check, then keep-and-stop, then the delete step", msg)
+	}
 }
 
 // TestFinishChecksTheReleaseJustBeforeThePatch is B2: after the second

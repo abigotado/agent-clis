@@ -82,7 +82,7 @@ func TestFinishReportsTheReleaseStateAfterAFailedPublish(t *testing.T) {
 		want    []string
 		notWant []string
 	}{
-		{"draft", func(p *pub) {}, []string{draftNote, "delete the draft in the GitHub UI", "Re-run all jobs", "still re-runnable", "keep the draft and stop"}, []string{"is public", "state unknown"}},
+		{"draft", func(p *pub) {}, []string{draftNote, "confirm that release 4242 is the only one", "keep all of them and stop", "delete release 4242, the pinned draft", "Re-run all jobs", "still re-runnable", "keep the draft and stop"}, []string{"is public", "state unknown"}},
 		{"public", func(p *pub) {
 			p.tweak = func(n int, rel map[string]any) {
 				if n == 3 {

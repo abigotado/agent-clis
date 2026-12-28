@@ -226,6 +226,6 @@ func reportState(ctx context.Context, r runner.Runner, gh string, pl plan, res R
 	case !*rel.Draft:
 		return fmt.Sprintf("release %d is public: nothing more is uploaded; stop, inspect it in the GitHub UI, upload nothing, and cut the next patch version if its assets are wrong", res.ReleaseID)
 	}
-	return fmt.Sprintf("release %d is still a draft that may hold signed darwin assets no attestation covers (a re-run refuses it): nothing more is uploaded; recover by hand with no command (\"Failure and recovery\" in tools/sign-release/README.md): (1) in the GitHub Actions UI confirm the original release run for the tag %s is still re-runnable (inside GitHub's rerun limit) and the tag still points at %s; if either fails, keep the draft and stop; (2) otherwise delete the draft in the GitHub UI; (3) use Re-run all jobs on that release run; (4) run sign-release again",
-		res.ReleaseID, pl.tag, res.Commit)
+	return fmt.Sprintf("release %d is still a draft that may hold signed darwin assets no attestation covers (a re-run refuses it): nothing more is uploaded; recover by hand with no command (\"Failure and recovery\" in tools/sign-release/README.md): (1) in the GitHub UI list the releases carrying the tag %s and confirm that release %d is the only one; if another release carries it, delete nothing, keep all of them and stop; (2) in the GitHub Actions UI confirm the original release run for the tag is still re-runnable (inside GitHub's rerun limit) and the tag still points at %s; if either fails, keep the draft and stop; (3) otherwise delete release %d, the pinned draft, in the GitHub UI; (4) use Re-run all jobs on that release run; (5) run sign-release again",
+		res.ReleaseID, pl.tag, res.ReleaseID, res.Commit, res.ReleaseID)
 }

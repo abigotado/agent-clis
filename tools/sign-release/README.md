@@ -274,19 +274,24 @@ afterwards.
   states it is in. It prints no command and holds no credential.
 
   - **Still a draft.** Recover by hand, in this order:
-    1. In the GitHub Actions UI, confirm that the original release run for the
+    1. In the GitHub UI, list the releases carrying the tag and confirm that
+       the pinned draft (the release ID the error names) is the only one. If
+       another release carries the tag, delete nothing, keep all of them and
+       stop: the workflow's draft step refuses while any release exists for
+       the tag.
+    2. In the GitHub Actions UI, confirm that the original release run for the
        tag is still re-runnable (GitHub limits re-runs to a window of days) and
        that the tag still points at the release commit the error names. If
        either fails, keep the draft and stop.
-    2. Otherwise delete the draft in the GitHub UI.
-    3. Use **Re-run all jobs** on that release run. The workflow
-       (`.github/workflows/release.yaml`) runs only on a push of the tag
-       (lines 3-6); its "Create the draft" step refuses only while a release
-       for the tag exists (lines 363-367) and otherwise runs `gh release
-       create --draft` (lines 379-388), so with the old draft gone CI builds a
-       clean one. The tag must still point at the run's commit (the job
-       checks it, lines 319-325 and 389-395).
-    4. Run the tool again.
+    3. Otherwise delete the pinned draft, by its release ID, in the GitHub UI.
+    4. Use **Re-run all jobs** on that release run. The workflow
+       (`.github/workflows/release.yaml`) runs only on a push of the tag (its
+       `on:` block); its "Create the draft" step refuses only while a release
+       for the tag exists and otherwise runs `gh release create --draft`, so
+       with the old draft gone CI builds a clean one. The tag must still point
+       at the run's commit (the "Reverify the tag against main" and "Create the
+       draft" steps check it).
+    5. Run the tool again.
   - **Public.** Stop. Inspect the release in the GitHub UI and upload nothing:
     published assets cannot be changed. Cut the next patch version if they are
     wrong.
