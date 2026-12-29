@@ -53,7 +53,9 @@ type createdIssue struct {
 func matchingIssue(string) createdIssue {
 	return createdIssue{ID: "2-99", Readable: "APP-99", Summary: "New ticket", Description: "Line one",
 		ReporterID: "1-2", ReporterLogin: "alice", ProjectID: "0-3", ProjectKey: "APP", ValueID: "101-2", FieldType: "StateIssueCustomField",
-		Created: time.Now().UnixMilli()}
+		// Reconcile rounds the claim up to the next millisecond, so stamp well
+		// after it: a fast run can otherwise land in the claim's own millisecond.
+		Created: time.Now().Add(time.Second).UnixMilli()}
 }
 
 func (c createdIssue) json(t testing.TB) string {
