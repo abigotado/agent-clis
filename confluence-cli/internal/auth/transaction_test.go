@@ -3,6 +3,8 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -13,17 +15,13 @@ import (
 
 type fakeStore struct {
 	credentials     map[string]Credential
-	migrateErr      error
 	saveErr         error
 	rollbackSaveErr error
 	saveCalls       int
 	deleteErr       error
+	loadErr         error
+	saved           []Credential
 	operations      []string
-}
-
-func (f *fakeStore) MigrateKeychain(_ context.Context, name string) error {
-	f.operations = append(f.operations, "migrate:"+name)
-	return f.migrateErr
 }
 
 func (f *fakeStore) Exists(_ context.Context, name string) (bool, error) {
@@ -33,6 +31,9 @@ func (f *fakeStore) Exists(_ context.Context, name string) (bool, error) {
 
 func (f *fakeStore) Load(_ context.Context, name string) (Credential, error) {
 	f.operations = append(f.operations, "load:"+name)
+	if f.loadErr != nil {
+		return Credential{}, f.loadErr
+	}
 	credential, ok := f.credentials[name]
 	if !ok {
 		return Credential{}, ErrNotFound
@@ -43,6 +44,7 @@ func (f *fakeStore) Load(_ context.Context, name string) (Credential, error) {
 func (f *fakeStore) Save(_ context.Context, name string, credential Credential) error {
 	f.operations = append(f.operations, "save:"+name)
 	f.saveCalls++
+	f.saved = append(f.saved, credential)
 	if f.saveCalls > 1 && f.rollbackSaveErr != nil {
 		return f.rollbackSaveErr
 	}
@@ -186,7 +188,7 @@ func TestLoginTransaction(t *testing.T) {
 			existingCredential: true,
 			overwrite:          true,
 			wantToken:          "new-token",
-			wantStoreOps:       []string{"migrate:work", "load:work", "save:work"},
+			wantStoreOps:       []string{"load:work", "save:work"},
 		},
 		{
 			name:         "new login compensates registry failure with delete",
@@ -203,7 +205,7 @@ func TestLoginTransaction(t *testing.T) {
 			existingDifferent:  true,
 			wantErr:            errors.New("any"),
 			wantToken:          "old-token",
-			wantStoreOps:       []string{"migrate:work", "load:work", "save:work", "save:work"},
+			wantStoreOps:       []string{"load:work", "save:work", "save:work"},
 		},
 		{
 			name:               "orphan credential also requires confirmation",
@@ -289,25 +291,6 @@ func TestLoginRejectsCallerSuppliedCredentialGeneration(t *testing.T) {
 	}
 }
 
-func TestLoginStopsBeforeCredentialReadAfterMigrationFailure(t *testing.T) {
-	migrationFailure := errors.New("ACL migration failed")
-	store := &fakeStore{
-		credentials: map[string]Credential{"work": {Token: "old-token"}},
-		migrateErr:  migrationFailure,
-	}
-	registry := &fakeRegistry{profiles: map[string]profile.Profile{"work": authProfile("work")}}
-	_, err := Login(context.Background(), store, registry, authProfile("work"), Credential{Token: "new-token"}, true)
-	if !errors.Is(err, migrationFailure) {
-		t.Fatalf("Login() error = %v, want migration failure", err)
-	}
-	if got := store.operations; len(got) != 1 || got[0] != "migrate:work" {
-		t.Fatalf("store operations = %v, want migration before credential access", got)
-	}
-	if got := store.credentials["work"].Token; got != "old-token" {
-		t.Fatalf("credential changed after migration failure: %q", got)
-	}
-}
-
 func TestLoginMetadataFailureKeepsPreviousCredentialGeneration(t *testing.T) {
 	previous, err := authProfile("work").WithNewCredentialGeneration()
 	if err != nil {
@@ -330,74 +313,217 @@ func TestLoginMetadataFailureKeepsPreviousCredentialGeneration(t *testing.T) {
 	}
 }
 
-type migrationStore struct {
-	exists     bool
-	existsErr  error
-	migrateErr error
-	operations []string
-}
-
-func (s *migrationStore) Exists(_ context.Context, name string) (bool, error) {
-	s.operations = append(s.operations, "exists:"+name)
-	return s.exists, s.existsErr
-}
-
-func (*migrationStore) Load(context.Context, string) (Credential, error) {
-	panic("MigrateKeychain must not load credentials")
-}
-
-func (*migrationStore) Save(context.Context, string, Credential) error {
-	panic("MigrateKeychain must not save credentials")
-}
-
-func (*migrationStore) Delete(context.Context, string) error {
-	panic("MigrateKeychain must not delete credentials")
-}
-
-func (s *migrationStore) MigrateKeychain(_ context.Context, name string) error {
-	s.operations = append(s.operations, "migrate:"+name)
-	return s.migrateErr
-}
-
-func TestMigrateKeychainOrchestration(t *testing.T) {
-	tests := []struct {
-		name       string
-		registered bool
-		exists     bool
-		existsErr  error
-		migrateErr error
-		wantErr    error
-		wantOps    []string
+// unreadableLoads are the only load outcomes a confirmed login may overwrite.
+// The lone-stage row has Exists true and Load ErrNotFound.
+func unreadableLoads() []struct {
+	name    string
+	loadErr error
+} {
+	return []struct {
+		name    string
+		loadErr error
 	}{
-		{name: "registered exact profile migrates without credential access", registered: true, exists: true, wantOps: []string{"exists:work", "migrate:work"}},
-		{name: "unknown profile stops before Keychain", wantErr: profile.ErrNotFound},
-		{name: "missing exact entry is typed", registered: true, wantErr: ErrKeychainEntryNotFound, wantOps: []string{"exists:work"}},
-		{name: "blocked existence check is typed", registered: true, existsErr: ErrInteractionNotAllowed, wantErr: ErrKeychainMigrationBlocked, wantOps: []string{"exists:work"}},
-		{name: "unsupported migration is typed", registered: true, exists: true, migrateErr: ErrUnsupported, wantErr: ErrKeychainMigrationUnavailable, wantOps: []string{"exists:work", "migrate:work"}},
-		{name: "canceled migration remains distinct", registered: true, exists: true, migrateErr: ErrKeychainMigrationCanceled, wantErr: ErrKeychainMigrationCanceled, wantOps: []string{"exists:work", "migrate:work"}},
+		{"access policy denies the read", fmt.Errorf("read item: %w", ErrKeychainMigrationRequired)},
+		{"only a stage item exists", ErrNotFound},
+		{"stored payload does not decode", fmt.Errorf("%w: %w", ErrStoredCredentialInvalid, errors.New("trailing data"))},
+		{"stored token is invalid", fmt.Errorf("%w: %w", ErrStoredCredentialInvalid, ErrInvalidToken)},
+	}
+}
+
+func TestLoginReplacesExistingCredential(t *testing.T) {
+	previous, err := authProfile("work").WithNewCredentialGeneration()
+	if err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		name     string
+		previous Credential
+		loadErr  error
+	}
+	rows := []row{
+		{name: "readable legacy raw item is replaced", previous: Credential{Token: "old-token"}},
+		{name: "readable bound item is replaced", previous: Credential{
+			Token: "old-token", ProfileIdentity: profile.CredentialIdentity(previous), Generation: previous.CredentialGeneration,
+			Capabilities: append([]profile.Capability(nil), previous.Capabilities...),
+		}},
+	}
+	for _, unreadable := range unreadableLoads() {
+		rows = append(rows, row{name: unreadable.name + " and is replaced", previous: Credential{Token: "old-token"}, loadErr: unreadable.loadErr})
+	}
+	for _, tt := range rows {
+		t.Run(tt.name, func(t *testing.T) {
+			store := &fakeStore{credentials: map[string]Credential{"work": tt.previous}, loadErr: tt.loadErr}
+			registry := &fakeRegistry{profiles: map[string]profile.Profile{"work": previous}}
+			stored, err := Login(context.Background(), store, registry, authProfile("work"), Credential{Token: "new-token"}, true)
+			if err != nil {
+				t.Fatalf("Login() error = %v", err)
+			}
+			if want := []string{"load:work", "save:work"}; !slices.Equal(store.operations, want) {
+				t.Fatalf("store operations = %v, want %v", store.operations, want)
+			}
+			if stored.CredentialGeneration == "" || stored.CredentialGeneration == previous.CredentialGeneration {
+				t.Fatalf("generation = %q, want a new one (previous %q)", stored.CredentialGeneration, previous.CredentialGeneration)
+			}
+			if got := registry.profiles["work"].CredentialGeneration; got != stored.CredentialGeneration {
+				t.Fatalf("registry generation = %q, want %q", got, stored.CredentialGeneration)
+			}
+			saved := store.credentials["work"]
+			if saved.Token != "new-token" {
+				t.Fatal("new token was not stored")
+			}
+			if err := ValidateCredentialBinding(saved, stored); err != nil {
+				t.Fatalf("saved binding: %v", err)
+			}
+		})
+	}
+}
+
+func TestLoginAbortsOnOtherLoadFailures(t *testing.T) {
+	tests := []struct {
+		name    string
+		loadErr error
+	}{
+		{"unavailable store aborts", ErrCredentialStoreUnavailable},
+		{"refused write status aborts", ErrCredentialStoreWriteRefused},
+		{"read-only store aborts", ErrCredentialStoreReadOnly},
+		{"contended store aborts", ErrCredentialStoreContended},
+		{"interaction required aborts", ErrInteractionNotAllowed},
+		{"internal store failure aborts", ErrCredentialStoreInternal},
+		{"bare invalid token without stored marker aborts", ErrInvalidToken},
+		{"plain error aborts", errors.New("load failed")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			store := &migrationStore{exists: tt.exists, existsErr: tt.existsErr, migrateErr: tt.migrateErr}
-			profiles := map[string]profile.Profile{}
-			if tt.registered {
-				profiles["work"] = authProfile("work")
+			store := &fakeStore{credentials: map[string]Credential{"work": {Token: "old-token"}}, loadErr: tt.loadErr}
+			registry := &fakeRegistry{profiles: map[string]profile.Profile{"work": authProfile("work")}}
+			_, err := Login(context.Background(), store, registry, authProfile("work"), Credential{Token: "new-token"}, true)
+			if !errors.Is(err, tt.loadErr) {
+				t.Fatalf("Login() error = %v, want %v", err, tt.loadErr)
 			}
-			registry := &fakeRegistry{profiles: profiles}
-			err := MigrateKeychain(context.Background(), store, registry, "work")
-			if tt.wantErr == nil && err != nil {
-				t.Fatalf("MigrateKeychain() error = %v", err)
+			if want := []string{"load:work"}; !slices.Equal(store.operations, want) {
+				t.Fatalf("store operations = %v, want %v", store.operations, want)
 			}
-			if tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
-				t.Fatalf("MigrateKeychain() error = %v, want %v", err, tt.wantErr)
+			if want := []string{"get:work"}; !slices.Equal(registry.operations, want) {
+				t.Fatalf("registry operations = %v, want %v", registry.operations, want)
 			}
-			if len(store.operations) != len(tt.wantOps) {
+		})
+	}
+}
+
+func TestLoginRequiresConfirmationOverUnreadableCredential(t *testing.T) {
+	for _, tt := range unreadableLoads() {
+		t.Run(tt.name+" without confirmation is refused", func(t *testing.T) {
+			store := &fakeStore{credentials: map[string]Credential{"work": {Token: "old-token"}}, loadErr: tt.loadErr}
+			registry := &fakeRegistry{profiles: map[string]profile.Profile{}}
+			_, err := Login(context.Background(), store, registry, authProfile("work"), Credential{Token: "new-token"}, false)
+			if !errors.Is(err, ErrOverwriteConfirmationRequired) {
+				t.Fatalf("Login() error = %v, want ErrOverwriteConfirmationRequired", err)
+			}
+			if len(store.operations) != 0 {
+				t.Fatalf("store operations = %v, want none", store.operations)
+			}
+		})
+	}
+}
+
+func TestLoginMetadataFailureCompensation(t *testing.T) {
+	registryFailure := errors.New("registry unavailable")
+	deleteFailure := errors.New("delete failed")
+	restoreFailure := errors.New("restore failed")
+	type row struct {
+		name            string
+		noCredential    bool
+		loadErr         error
+		deleteErr       error
+		restoreErr      error
+		committed       bool
+		wantIncomplete  bool
+		wantAlso        error
+		wantOps         []string
+		wantStoredToken string
+	}
+	rows := []row{
+		{name: "readable previous is restored", wantOps: []string{"load:work", "save:work", "save:work"}, wantStoredToken: "old-token"},
+		{name: "readable previous with failed restore is not login incomplete", restoreErr: restoreFailure, wantAlso: restoreFailure,
+			wantOps: []string{"load:work", "save:work", "save:work"}, wantStoredToken: "new-token"},
+		{name: "first login deletes the new item and is not login incomplete", noCredential: true, wantOps: []string{"save:work", "delete:work"}},
+		{name: "committed metadata keeps the replacement of an unreadable item", loadErr: ErrKeychainMigrationRequired, committed: true,
+			wantOps: []string{"load:work", "save:work"}, wantStoredToken: "new-token"},
+	}
+	for _, unreadable := range unreadableLoads() {
+		rows = append(rows,
+			row{name: unreadable.name + " deletes the new item and reports incomplete", loadErr: unreadable.loadErr,
+				wantIncomplete: true, wantOps: []string{"load:work", "save:work", "delete:work"}},
+			row{name: unreadable.name + " with failed delete still reports incomplete", loadErr: unreadable.loadErr,
+				deleteErr: deleteFailure, wantIncomplete: true, wantAlso: deleteFailure,
+				wantOps: []string{"load:work", "save:work", "delete:work"}, wantStoredToken: "new-token"},
+		)
+	}
+	for _, tt := range rows {
+		t.Run(tt.name, func(t *testing.T) {
+			store := &fakeStore{credentials: map[string]Credential{}, loadErr: tt.loadErr, deleteErr: tt.deleteErr, rollbackSaveErr: tt.restoreErr}
+			if !tt.noCredential {
+				store.credentials["work"] = Credential{Token: "old-token"}
+			}
+			putErr := registryFailure
+			if tt.committed {
+				putErr = &profile.CommitError{Err: registryFailure}
+			}
+			existing := authProfile("work")
+			existing.Email = "old@example.com"
+			registry := &fakeRegistry{profiles: map[string]profile.Profile{"work": existing}, putErr: putErr}
+			_, err := Login(context.Background(), store, registry, authProfile("work"), Credential{Token: "new-token"}, true)
+			if !errors.Is(err, registryFailure) {
+				t.Fatalf("Login() error = %v, want the registry failure", err)
+			}
+			if got := errors.Is(err, ErrLoginIncomplete); got != tt.wantIncomplete {
+				t.Fatalf("errors.Is(ErrLoginIncomplete) = %v, want %v (%v)", got, tt.wantIncomplete, err)
+			}
+			if tt.wantAlso != nil && !errors.Is(err, tt.wantAlso) {
+				t.Fatalf("Login() error = %v, want it to include %v", err, tt.wantAlso)
+			}
+			if !slices.Equal(store.operations, tt.wantOps) {
 				t.Fatalf("store operations = %v, want %v", store.operations, tt.wantOps)
 			}
-			for i := range tt.wantOps {
-				if store.operations[i] != tt.wantOps[i] {
-					t.Fatalf("store operations = %v, want %v", store.operations, tt.wantOps)
+			for _, saved := range store.saved {
+				if saved.Token == "" {
+					t.Fatal("an empty Credential was saved")
 				}
+			}
+			if got := store.credentials["work"].Token; got != tt.wantStoredToken {
+				t.Fatalf("stored token = %q, want %q", got, tt.wantStoredToken)
+			}
+		})
+	}
+}
+
+func TestMigrateKeychainIsRetired(t *testing.T) {
+	tests := []struct {
+		name        string
+		profileName string
+		registered  bool
+		wantErr     error
+		wantOps     []string
+	}{
+		{"registered profile is refused as retired", "work", true, ErrKeychainMigrationRetired, []string{"get:work"}},
+		{"unknown profile reports not found", "work", false, profile.ErrNotFound, []string{"get:work"}},
+		{"missing name requires a profile", "", true, profile.ErrProfileRequired, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			registry := &fakeRegistry{profiles: map[string]profile.Profile{}}
+			if tt.registered {
+				registry.profiles["work"] = authProfile("work")
+			}
+			err := MigrateKeychain(context.Background(), registry, tt.profileName)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("MigrateKeychain() error = %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr != ErrKeychainMigrationRetired && errors.Is(err, ErrKeychainMigrationRetired) {
+				t.Fatalf("MigrateKeychain() error = %v, must not read as retired", err)
+			}
+			if !slices.Equal(registry.operations, tt.wantOps) {
+				t.Fatalf("registry operations = %v, want %v", registry.operations, tt.wantOps)
 			}
 		})
 	}
@@ -567,10 +693,6 @@ type gatedStore struct {
 	firstSave   chan struct{}
 	releaseSave chan struct{}
 	saveOnce    sync.Once
-}
-
-func (*gatedStore) MigrateKeychain(context.Context, string) error {
-	return nil
 }
 
 func (s *gatedStore) Exists(_ context.Context, name string) (bool, error) {

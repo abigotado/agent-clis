@@ -30,46 +30,51 @@ unless config["before"] == { "hooks" => ["go mod download"] }
   errors << "before hooks must contain only go mod download"
 end
 
+# Exactly these builds. cgo and darwin belong to the second one only.
+expected_builds = {
+  "confluence-cli" => { "goos" => %w[linux windows], "env" => ["CGO_ENABLED=0"] },
+  "confluence-cli-darwin" => { "goos" => %w[darwin], "env" => ["CGO_ENABLED=1"] },
+}
+
+release_prefix = "github.com/abigotado/agent-clis/confluence-cli/internal/cli.release"
+expected_ldflags = [
+  "-s -w",
+  "-X #{release_prefix}Version=v{{ .Version }}",
+  "-X #{release_prefix}Commit={{ .FullCommit }}",
+  "-X #{release_prefix}CommitTime={{ .CommitDate }}",
+]
+
 builds = Array(config["builds"])
-if builds.length != 1
-  errors << "exactly one build is required"
+unless builds.length == expected_builds.length &&
+       builds.all? { |build| build.is_a?(Hash) } &&
+       builds.map { |build| build["id"].to_s }.sort == expected_builds.keys.sort
+  errors << "exactly the builds #{expected_builds.keys.join(" and ")} are required"
 else
-  build = builds.first
-  allowed_build_keys = %w[id main binary env flags ldflags mod_timestamp goos goarch]
-  (build.keys - allowed_build_keys).sort.each do |key|
-    errors << "unsupported build key #{key} is not permitted"
-  end
-  errors << "build id must be confluence-cli" unless build["id"] == "confluence-cli"
-  errors << "build must use the Go builder" unless [nil, "go"].include?(build["builder"])
-  errors << "build must target only Linux and Windows" unless Array(build["goos"]).sort == %w[linux windows]
-  errors << "build must target amd64 and arm64" unless Array(build["goarch"]).sort == %w[amd64 arm64]
-  errors << "build must disable cgo" unless Array(build["env"]).include?("CGO_ENABLED=0")
-  errors << "build must not override the platform matrix with targets" unless Array(build["targets"]).empty?
-
-  release_prefix = "github.com/abigotado/agent-clis/confluence-cli/internal/cli.release"
-  expected_release_ldflags = {
-    "#{release_prefix}Version" => "v{{ .Version }}",
-    "#{release_prefix}Commit" => "{{ .FullCommit }}",
-    "#{release_prefix}CommitTime" => "{{ .CommitDate }}",
-  }
-  ldflags = Array(build["ldflags"])
-  release_assignments = ldflags.flat_map do |flags|
-    flags.scan(/#{Regexp.escape(release_prefix)}[A-Za-z0-9_]*/)
-  end
-
-  (release_assignments.uniq - expected_release_ldflags.keys).sort.each do |assignment|
-    errors << "unexpected internal/cli release assignment #{assignment} is not permitted"
-  end
-  expected_release_ldflags.each do |assignment, value|
-    name = assignment.delete_prefix(release_prefix)
-    count = release_assignments.count(assignment)
-    if count != 1
-      errors << "build must inject exactly one release#{name} assignment"
-      next
+  builds.each do |build|
+    id = build["id"]
+    expected = expected_builds.fetch(id)
+    label = "build #{id}"
+    allowed_build_keys = %w[id main binary env flags ldflags mod_timestamp goos goarch]
+    (build.keys - allowed_build_keys).sort.each do |key|
+      errors << "#{label}: unsupported build key #{key} is not permitted"
     end
-    exact = "-X #{assignment}=#{value}"
-    unless ldflags.count(exact) == 1
-      errors << "release#{name} assignment must be exactly #{exact}"
+    errors << "#{label}: main must be ./cmd/confluence-cli" unless build["main"] == "./cmd/confluence-cli"
+    errors << "#{label}: binary must be confluence-cli" unless build["binary"] == "confluence-cli"
+    unless Array(build["goos"]).sort == expected["goos"]
+      errors << "#{label}: must target only #{expected["goos"].join(" and ")}"
+    end
+    errors << "#{label}: must target amd64 and arm64" unless Array(build["goarch"]).sort == %w[amd64 arm64]
+    errors << "#{label}: env must be exactly #{expected["env"].join(" ")}" unless build["env"] == expected["env"]
+    errors << "#{label}: flags must be exactly -trimpath" unless build["flags"] == ["-trimpath"]
+    unless build["mod_timestamp"] == "{{ .CommitTimestamp }}"
+      errors << "#{label}: mod_timestamp must be {{ .CommitTimestamp }}"
+    end
+    errors << "#{label}: must not override the platform matrix with targets" if build.key?("targets")
+
+    # Compared whole: an extra linker flag (an external linker, a stray -X)
+    # would run or change something on the release runner unnoticed.
+    unless build["ldflags"] == expected_ldflags
+      errors << "#{label}: ldflags must be exactly #{expected_ldflags.join(" | ")}"
     end
   end
 end
@@ -83,7 +88,9 @@ else
   (archive.keys - allowed_archive_keys).sort.each do |key|
     errors << "unsupported archive key #{key} is not permitted"
   end
-  errors << "archive must contain only confluence-cli" unless Array(archive["ids"]) == ["confluence-cli"]
+  unless Array(archive["ids"]).map(&:to_s).sort == expected_builds.keys.sort
+    errors << "archive must contain exactly the builds #{expected_builds.keys.join(" and ")}"
+  end
   unless Array(archive["files"]) == ["LICENSE", "README.md", "docs/*"]
     errors << "archive files must contain only the documented release files"
   end
@@ -97,6 +104,8 @@ else
   (release.keys - allowed_release_keys).sort.each do |key|
     errors << "unsupported release key #{key} is not permitted"
   end
+  # darwin artifacts are signed by hand while the release is still a draft.
+  errors << "release must stay a draft" unless release["draft"] == true
 end
 
 strings = lambda do |value|

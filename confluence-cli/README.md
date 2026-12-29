@@ -5,7 +5,8 @@ Codex and Claude Code.
 
 `confluence-cli` gives agents a small versioned machine contract instead of
 letting them assemble arbitrary Confluence REST requests. It supports named
-profiles, keeps each scoped API token in macOS Keychain, and ships one portable
+profiles, keeps each scoped API token in macOS Keychain (cgo-enabled macOS
+builds only), and ships one portable
 Agent Skill for both providers.
 
 Source now lives in the
@@ -23,8 +24,9 @@ After the first stable release, tagged archives and checksums are available from
 - One separate Confluence token per named profile.
 - Tokens enter through bounded hidden/stdin input and live only in macOS
   Keychain under the `confluence-cli` service.
-- Keychain access uses Security.framework `SecItem` APIs directly. The binary
-  never invokes the `security` command or a password-manager subprocess.
+- Keychain access goes through the monorepo's `core/secretstore` module, which
+  calls Security.framework directly with Keychain UI disabled. The binary never
+  invokes the `security` command or a password-manager subprocess.
 - Every network command requires explicit `--profile NAME`; there is no active
   or stored default profile.
 - Credentials are sent with Basic auth only to
@@ -38,7 +40,8 @@ After the first stable release, tagged archives and checksums are available from
 
 ## Build
 
-Go 1.25.13 or newer and the macOS SDK are required:
+Go 1.26.0 or newer is required (this also applies to `go install`), and storing
+credentials needs a cgo build with the macOS SDK:
 
 ```bash
 git clone https://github.com/abigotado/agent-clis.git
@@ -49,8 +52,105 @@ CGO_ENABLED=1 go build -o ./bin/confluence-cli ./cmd/confluence-cli
 ./bin/confluence-cli contract -o json
 ```
 
-Non-macOS and `CGO_ENABLED=0` builds compile for contract and portability tests,
-but stored credentials fail with a typed `KEYCHAIN_UNSUPPORTED` result.
+Linux, Windows and `CGO_ENABLED=0` builds compile for contract and portability
+tests, but stored credentials fail with a typed `KEYCHAIN_UNSUPPORTED` result.
+
+A source build is developer mode: it is signed ad hoc at most, so a stored item
+is expected to be tied to that one binary. After a rebuild, expect
+`KEYCHAIN_MIGRATION_REQUIRED` and log in again.
+
+## Credential storage
+
+| Build | Stored credentials |
+| --- | --- |
+| macOS with cgo, signed release | intended protected form; no signed release exists yet |
+| macOS with cgo, source build | developer mode; log in again after each rebuild |
+| macOS without cgo | unsupported (`KEYCHAIN_UNSUPPORTED`) |
+| Linux, Windows | unsupported (`KEYCHAIN_UNSUPPORTED`) |
+
+On macOS with cgo, every save adds a new item instead of updating one in place,
+and no code path asks for an allow-any-application access list. Keychain UI is
+never allowed: an operation that would need a dialog fails with a typed error.
+The process also disables core dumps at startup and does not run the command if
+that fails.
+
+### Existing items: one transition
+
+Items written by earlier builds can be readable by any application of the same
+user. There is one transition, per profile: log in with a **new** API token,
+passing the profile's own values (see `confluence-cli auth list`), then revoke
+the old token in your Atlassian account.
+
+```bash
+confluence-cli auth login --profile work \
+  --site https://example.atlassian.net \
+  --email developer@example.invalid \
+  --capability read \
+  --token-stdin --yes
+```
+
+- Use `--capability page-write` if the profile has it, and pass `--expires-at`
+  for the new token: login replaces the profile metadata with what you pass. A
+  page-write profile must then set its space allowlist again.
+- Revoke the old token only after login reports success. If login fails after
+  saving, it may restore the old token.
+- Login replaces an item it cannot read or decode. If it replaced one and then
+  could not save the profile metadata, it returns `LOGIN_INCOMPLETE`: the old
+  credential is gone, so run login again.
+- `auth logout` reads the item first, so it fails on an unreadable one. Log in
+  again, then log out.
+
+What this does **not** do:
+
+- Nothing enforces the transition or detects an old item. A profile that is never
+  logged in again keeps its old item and its exposure.
+- Nothing checks that the old token was revoked.
+- `auth migrate-keychain` is retired and does not re-protect anything.
+- The `abigotado/confluence-cli` v0.1.x releases do not behave this way.
+
+**Remove old binaries first.** A v0.1.x binary still on the machine can silently
+undo the transition. It answers a new item with `KEYCHAIN_MIGRATION_REQUIRED`
+and tells the caller to run `auth migrate-keychain --yes`; approving the macOS
+dialog that follows makes the item holding the **new** token readable by any
+application.
+
+- Before the transition, run `which -a confluence-cli`, also look where `PATH`
+  may not reach (such as `~/go/bin`), and remove or replace every old binary.
+- Never run an old binary's `auth migrate-keychain` or `auth login` against a
+  profile logged in with this build.
+- Deny any dialog asking to change access to a `confluence-cli` item.
+- If one was approved, log in again with a new token using this build, then
+  revoke the exposed token.
+
+Until the first signed monorepo release, the Homebrew formula **is** the old
+v0.1.x build. Installing or upgrading it does not give you this behaviour and
+puts such a binary on the machine. The only build that behaves as described here
+is a source build, which is developer mode (a new login after each rebuild). To
+use it, uninstall the formula; if you keep the formula instead, do not count on
+the transition.
+
+These behaviours are tested against an in-memory fake. They have not yet been
+verified on a real login keychain, including whether this build reads an old item
+without a dialog. If it cannot, it returns `KEYCHAIN_MIGRATION_REQUIRED`, and the
+same login is the fix.
+
+### Credential store errors
+
+| Code | Exit | Next move |
+| --- | ---: | --- |
+| `KEYCHAIN_MIGRATION_REQUIRED` | 5 | log in with a new token, then revoke the old one |
+| `KEYCHAIN_MIGRATION_RETIRED` | 5 | same; `auth migrate-keychain` changed nothing |
+| `LOGIN_INCOMPLETE` | 5 | run login again |
+| `KEYCHAIN_MIGRATION_CANCELED` | 5 | Keychain access was canceled; retry from your own macOS session, do not re-authenticate |
+| `KEYCHAIN_INTERACTION_REQUIRED` | 5 | unlock the login keychain or run from your own macOS session, then retry; do not log in again |
+| `KEYCHAIN_UNSUPPORTED` | 5 | use a cgo-enabled macOS build; do not log in again |
+| `CREDENTIAL_STORE_UNAVAILABLE` | 8 | follow `hint`: run outside the sandbox, or for a refused write run `auth status --profile NAME --check` and report it; do not log in again |
+| `CREDENTIAL_STORE_READ_ONLY` | 8 | run outside the sandbox; do not log in again |
+| `CREDENTIAL_STORE_WRITE_DENIED` | 8 | remove the profile's `confluence-cli` item in Keychain Access, then repeat the failed command (`auth login`, or `auth logout --profile NAME --yes`) |
+| `CREDENTIAL_STORE_CONTENDED` | 9 | check which process wrote the item, then repeat the failed command, not a different one |
+
+`KEYCHAIN_MIGRATION_UNAVAILABLE`, `KEYCHAIN_MIGRATION_BLOCKED` and
+`KEYCHAIN_ENTRY_NOT_FOUND` are removed and no longer returned.
 
 ## Create a scoped token
 
@@ -99,17 +199,15 @@ the token has no additional scopes.
 confluence-cli auth list
 confluence-cli auth status --profile work
 confluence-cli auth status --profile work --check
-confluence-cli auth migrate-keychain --profile work --dry-run
-confluence-cli auth migrate-keychain --profile work --yes
 confluence-cli auth logout --profile work --yes
 ```
 
 `auth list` reads registry metadata only. `auth status` performs no network
 request and distinguishes `ready`, `metadata_only`, `orphaned_credential`, and
 `expired` states; `--check` explicitly runs the three bounded read probes.
-`auth migrate-keychain` changes only the exact item's access policy so the
-credential remains usable across rebuilt binaries. It never reads or rewrites
-the token and never contacts Confluence.
+`auth migrate-keychain` is retired. For an existing profile it always fails with
+`KEYCHAIN_MIGRATION_RETIRED`, with or without `--yes` or `--dry-run`, and touches
+neither the Keychain nor Confluence.
 
 ## Read commands
 
@@ -181,11 +279,11 @@ Failures use the same envelope and stable recovery-oriented exit codes:
 | 2 | fix flags or input |
 | 3 | verify an ID or profile |
 | 4 | choose an exact candidate |
-| 5 | log in or rotate the token |
+| 5 | follow `error.code` and `hint`; log in or rotate the token only when they say so |
 | 6 | back off and retry a safe read |
 | 7 | obtain confirmation for the mutation; page writes require a reviewed intent digest and `--yes` |
-| 8 | request the Confluence permission or scope |
-| 9 | re-read and reconcile stale or ambiguous state |
+| 8 | request the Confluence permission or scope, or fix credential store access |
+| 9 | re-read and reconcile stale or ambiguous state, including a contended credential store |
 
 Run `confluence-cli contract` for the authoritative table and see
 [`docs/contract.md`](docs/contract.md) and [`docs/commands.md`](docs/commands.md).
@@ -265,9 +363,7 @@ profile identity, including optional expiry, credential generation, and
 capability set. The same identity binds the write allowlist and dry-run intent.
 The identity migration that added expiry invalidates earlier credential,
 allowlist, and intent hashes. Recover by logging in again, replacing the exact
-space allowlist, and producing and reviewing a new dry-run. This is separate
-from `auth migrate-keychain`, which changes Keychain access policy but cannot
-refresh an identity binding. A partial login/rollback failure likewise leaves a
+space allowlist, and producing and reviewing a new dry-run. A partial login/rollback failure likewise leaves a
 detectable mismatch: every network command fails closed with
 `CREDENTIAL_BINDING_MISMATCH` until the exact profile is logged in again.
 
@@ -295,26 +391,28 @@ developer's home directory.
 
 ## Install and releases
 
-After the first stable release and its Formula land in the public tap, install
-the supported source-built Formula on macOS:
+No release has been published from this monorepo yet. The Homebrew formula still
+builds the old [`abigotado/confluence-cli`](https://github.com/abigotado/confluence-cli)
+repository (v0.1.x) from source:
 
 ```bash
 brew install abigotado/tap/confluence-cli
 ```
 
-Homebrew compiles locally with `CGO_ENABLED=1`, selecting the native
-Security.framework Keychain backend. Upgrade to the newest stable Formula with
-`brew update && brew upgrade confluence-cli`.
+That build is an old one: do not use it on a profile logged in with a build from
+this repository (see [existing items](#existing-items-one-transition)).
 
-Stable releases publish tagged archives and checksums on
-[GitHub Releases](https://github.com/abigotado/confluence-cli/releases). Each
-release provides `linux_amd64`, `linux_arm64`, `windows_amd64`, and
-`windows_arm64` archives plus a SHA-256 checksum file. Verify a downloaded
-archive against that checksum file before use.
+From the first signed monorepo release, the formula is planned to install the
+released binary instead.
 
-Linux and Windows release binaries are built with `CGO_ENABLED=0` for the
-portable machine contract, contract inspection, and Agent Skill workflows.
-They do not provide stored Confluence credentials: commands that require the
-Keychain fail closed with `KEYCHAIN_UNSUPPORTED`. macOS binaries are therefore
-deliberately absent from release archives; use the source-building Homebrew
-Formula above.
+The release configuration declares `linux` and `windows` builds with
+`CGO_ENABLED=0` and a full `darwin` build (`amd64`, `arm64`) with
+`CGO_ENABLED=1`. The operator decided on the full darwin build on 2026-11-05/06
+(recorded 2026-12-03): a Developer ID signature with the hardened runtime makes a
+CI-built binary the protected distribution, and a source build is developer mode.
+The darwin build is only declared: no workflow runs it yet, and no signed release
+exists. Its draft artifacts are unsigned and must be signed before publication.
+
+Linux and Windows binaries serve the portable machine contract, contract
+inspection, and Agent Skill workflows. They do not provide stored Confluence
+credentials: commands that need them fail closed with `KEYCHAIN_UNSUPPORTED`.

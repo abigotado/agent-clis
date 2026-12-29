@@ -40,11 +40,3 @@ func (KeychainStore) Delete(ctx context.Context, _ string) error {
 	}
 	return ErrUnsupported
 }
-
-// MigrateKeychain returns ErrUnsupported on unsupported builds.
-func (KeychainStore) MigrateKeychain(ctx context.Context, _ string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return ErrUnsupported
-}

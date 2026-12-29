@@ -12,7 +12,7 @@ from that.
 | `internal/cli` | cobra commands, flag wiring, one file per noun | import `net/http`; contain business logic |
 | `internal/output` | envelope, `--fields` projection, text renderer | make network calls |
 | `internal/atlassian` | shared non-secret site, email, and Cloud ID validation | import auth, profile, or HTTP clients |
-| `internal/auth` | `CredentialStore`, native macOS Keychain, login transactions | be imported by `internal/confluence` |
+| `internal/auth` | `CredentialStore`, the `core/secretstore` adapter (`darwin && cgo` only), login transactions | be imported by `internal/confluence` |
 | `internal/profile` | non-secret named profiles and validated Confluence sites | read credentials |
 | `internal/writepolicy` | generation-bound exact-space write allowlists | read credentials or contact Confluence |
 | `internal/skills` | safe installation for Codex and Claude Code | import auth or Confluence clients |
@@ -24,7 +24,12 @@ from that.
 ```
 cli → {output, auth, profile, writepolicy, skills, confluence} → errx
 {profile, confluence} → atlassian
+cmd → cli; {auth, cmd} → core/secretstore (darwin && cgo files only)
 ```
+
+`core` imports no CLI. Linux, Windows and cgo-free builds must not import
+`core/secretstore`: it has Linux and Windows backends that would silently enable
+storage this CLI does not support.
 
 Four invariants, verified with `go list -deps` rather than by eye:
 

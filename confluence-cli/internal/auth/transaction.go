@@ -69,12 +69,21 @@ func loginLocked(ctx context.Context, store CredentialAccessStore, registry Prof
 		return profile.Profile{}, fmt.Errorf("%w: %s", ErrOverwriteConfirmationRequired, p.Name)
 	}
 	var previousCredential Credential
+	snapshotLoaded := false
 	if credentialExists {
-		if err := store.MigrateKeychain(ctx, p.Name); err != nil {
-			return profile.Profile{}, fmt.Errorf("migrate existing credential access: %w", err)
-		}
 		previousCredential, credentialLookupErr = store.Load(ctx, p.Name)
-		if credentialLookupErr != nil {
+		switch {
+		case credentialLookupErr == nil:
+			snapshotLoaded = true
+		case errors.Is(credentialLookupErr, ErrKeychainMigrationRequired),
+			errors.Is(credentialLookupErr, ErrNotFound),
+			errors.Is(credentialLookupErr, ErrStoredCredentialInvalid):
+			// The confirmed overwrite may replace an item this process cannot
+			// read (its access policy denies it, only a stage item is left, or
+			// its bytes do not decode). Continue without a rollback snapshot;
+			// only for these outcomes, never for an unavailable, read-only or
+			// contended store.
+		default:
 			return profile.Profile{}, fmt.Errorf("load existing credential: %w", credentialLookupErr)
 		}
 	}
@@ -107,18 +116,24 @@ func loginLocked(ctx context.Context, store CredentialAccessStore, registry Prof
 	}
 	compensationContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), compensationTimeout)
 	defer cancel()
-	rollbackErr := rollbackCredential(compensationContext, store, p.Name, previousCredential, credentialExists)
+	rollbackErr := rollbackCredential(compensationContext, store, p.Name, previousCredential, snapshotLoaded)
+	failure := fmt.Errorf("save profile metadata: %w", registryErr)
 	if rollbackErr != nil {
-		return profile.Profile{}, errors.Join(fmt.Errorf("save profile metadata: %w", registryErr), fmt.Errorf("rollback credential: %w", rollbackErr))
+		failure = errors.Join(failure, fmt.Errorf("rollback credential: %w", rollbackErr))
 	}
-	return profile.Profile{}, fmt.Errorf("save profile metadata: %w", registryErr)
+	// An unreadable item was replaced, so the previous credential is gone
+	// whether or not the new one could be removed again.
+	if credentialExists && !snapshotLoaded {
+		failure = errors.Join(ErrLoginIncomplete, failure)
+	}
+	return profile.Profile{}, failure
 }
 
-// MigrateKeychain changes only the access policy of the exact credential for
-// an existing profile. It never loads the credential value or contacts
-// Confluence.
-func MigrateKeychain(ctx context.Context, store CredentialAccessStore, registry ProfileRegistry, profileName string) error {
-	if store == nil || registry == nil {
+// MigrateKeychain refuses the retired access-policy migration. It confirms the
+// profile exists and never touches the credential store: only a new login
+// replaces a stored item.
+func MigrateKeychain(ctx context.Context, registry ProfileRegistry, profileName string) error {
+	if registry == nil {
 		return errors.New("keychain migration dependencies are required")
 	}
 	if err := profile.RequireName(profileName); err != nil {
@@ -128,35 +143,8 @@ func MigrateKeychain(ctx context.Context, store CredentialAccessStore, registry 
 		if _, err := registry.Get(ctx, profileName); err != nil {
 			return fmt.Errorf("load profile for keychain migration: %w", err)
 		}
-		exists, err := store.Exists(ctx, profileName)
-		if err != nil {
-			return translateMigrationStoreError(err)
-		}
-		if !exists {
-			return ErrKeychainEntryNotFound
-		}
-		if err := store.MigrateKeychain(ctx, profileName); err != nil {
-			return translateMigrationStoreError(err)
-		}
-		return nil
+		return ErrKeychainMigrationRetired
 	})
-}
-
-func translateMigrationStoreError(err error) error {
-	switch {
-	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return err
-	case errors.Is(err, ErrNotFound):
-		return fmt.Errorf("%w: %v", ErrKeychainEntryNotFound, err)
-	case errors.Is(err, ErrInteractionNotAllowed):
-		return fmt.Errorf("%w: %v", ErrKeychainMigrationBlocked, err)
-	case errors.Is(err, ErrKeychainMigrationCanceled):
-		return err
-	case errors.Is(err, ErrUnsupported):
-		return fmt.Errorf("%w: %v", ErrKeychainMigrationUnavailable, err)
-	default:
-		return err
-	}
 }
 
 func profilesEqual(left, right profile.Profile) bool {

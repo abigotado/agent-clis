@@ -39,17 +39,38 @@ var (
 	ErrInvalidToken = errors.New("invalid token")
 	// ErrOverwriteConfirmationRequired prevents an implicit credential overwrite.
 	ErrOverwriteConfirmationRequired = errors.New("credential overwrite requires confirmation")
-	// ErrKeychainEntryNotFound means no exact item exists to migrate.
-	ErrKeychainEntryNotFound = errors.New("keychain entry not found")
-	// ErrKeychainMigrationBlocked means changing the access policy requires an interactive session.
-	ErrKeychainMigrationBlocked = errors.New("keychain migration requires an interactive session")
-	// ErrKeychainMigrationCanceled means the user canceled the explicit access-policy change.
-	ErrKeychainMigrationCanceled = errors.New("keychain migration was canceled")
-	// ErrKeychainMigrationUnavailable means this store cannot migrate access policies safely.
-	ErrKeychainMigrationUnavailable = errors.New("keychain migration is unavailable")
+	// ErrKeychainMigrationCanceled means a Keychain operation was canceled. The
+	// name matches the public error code.
+	ErrKeychainMigrationCanceled = errors.New("keychain access was canceled")
 	// ErrCredentialBindingMismatch means Keychain data does not belong to the
 	// exact current profile generation and capability set.
 	ErrCredentialBindingMismatch = errors.New("credential binding does not match profile")
+	// ErrKeychainMigrationRetired means access-policy migration is no longer
+	// offered; only a new login replaces the stored item.
+	ErrKeychainMigrationRetired = errors.New("keychain migration is retired")
+	// ErrStoredCredentialInvalid marks stored bytes that cannot be decoded. It
+	// accompanies the specific decoding error, which still decides the public
+	// error code.
+	ErrStoredCredentialInvalid = errors.New("stored credential cannot be decoded")
+	// ErrLoginIncomplete means login replaced an unreadable credential but could
+	// not save profile metadata.
+	ErrLoginIncomplete = errors.New("login replaced an unreadable credential but could not save profile metadata")
+	// ErrCredentialStoreUnavailable means the store cannot be used from this process.
+	ErrCredentialStoreUnavailable = errors.New("credential store is unavailable")
+	// ErrCredentialStoreReadOnly means the store is read-only to this process.
+	ErrCredentialStoreReadOnly = errors.New("credential store is read-only")
+	// ErrCredentialStoreWriteRefused means the store refused a write for a
+	// status that does not prove a read-only or sandboxed store. It wraps
+	// ErrCredentialStoreUnavailable so every fail-closed check for an
+	// unavailable store holds for it too; callers that must tell the two apart
+	// test this sentinel first.
+	ErrCredentialStoreWriteRefused = fmt.Errorf("credential store refused the write: %w", ErrCredentialStoreUnavailable)
+	// ErrCredentialStoreWriteDenied means the item's access policy denied a write.
+	ErrCredentialStoreWriteDenied = errors.New("credential store denied the write")
+	// ErrCredentialStoreContended means another process replaced the stored item.
+	ErrCredentialStoreContended = errors.New("credential store entry was replaced concurrently")
+	// ErrCredentialStoreInternal means the store rejected an internal request.
+	ErrCredentialStoreInternal = errors.New("credential store failed internally")
 )
 
 // Credential contains one Confluence API token.
@@ -133,7 +154,12 @@ func encodeCredentialValue(c Credential) ([]byte, error) {
 	return value, nil
 }
 
-func decodeCredentialValue(value []byte) (Credential, error) {
+func decodeCredentialValue(value []byte) (_ Credential, err error) {
+	defer func() {
+		if err != nil {
+			err = fmt.Errorf("%w: %w", ErrStoredCredentialInvalid, err)
+		}
+	}()
 	if len(value) == 0 || len(value) > maxStoredCredentialBytes {
 		return Credential{}, fmt.Errorf("stored credential is invalid: %w", ErrInvalidToken)
 	}
@@ -185,12 +211,9 @@ type CredentialStore interface {
 	Delete(ctx context.Context, profileName string) error
 }
 
-// CredentialAccessStore is the production credential boundary used by login
-// and explicit Keychain migration. Its migration operation changes only the
-// exact item's access policy and never returns credential material.
+// CredentialAccessStore is the production credential boundary used by the CLI.
 type CredentialAccessStore interface {
 	CredentialStore
-	MigrateKeychain(ctx context.Context, profileName string) error
 }
 
 // StatusError wraps a platform status code without credential material.
