@@ -112,6 +112,13 @@ account fails with `KEYRING_RELOGIN_REQUIRED` and names the command to run.
 `auth migrate-keychain` is retired: it changes nothing and answers
 `KEYCHAIN_MIGRATION_RETIRED`.
 
+A registered account with nothing stored is an error, in `auth status` and
+`auth list --check` too. On Linux and Windows, a login made before accounts
+existed is not visible at all: commands answer that you are not logged in.
+
+Account names are limited to 120 bytes. `auth logout` still forgets a longer
+name registered by an older version, and tells you to remove its entry by hand.
+
 **macOS: log in again after every rebuild or upgrade.** A Keychain item is
 readable only by the binary that wrote it, and trello-cli is built from source
 there without a signing identity, so each new build is a new application.
@@ -137,7 +144,8 @@ its token:
   `trello-cli:account:NAME`.
 
 `auth rename` refuses such an account. Log in under the new name, then log out
-the old one. A login made before accounts existed, on any platform, is removed
+the old one. A login made before accounts existed is removed by `auth logout` or `auth
+login` of `default` on macOS. On Linux and Windows it is removed
 the same way under the name `credentials` if this version never listed it.
 
 Known limits on Linux: a keyring that hides items while locked can look empty, so

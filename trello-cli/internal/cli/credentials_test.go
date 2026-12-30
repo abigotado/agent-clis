@@ -11,12 +11,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/abigotado/agent-clis/core/secretstore"
 	"github.com/abigotado/agent-clis/core/secretstore/secretstoretest"
 	"github.com/abigotado/agent-clis/trello-cli/internal/auth"
 	"github.com/abigotado/agent-clis/trello-cli/internal/errx"
+	"github.com/abigotado/agent-clis/trello-cli/internal/lockfile"
 )
 
 const (
@@ -665,29 +667,230 @@ func TestLoginOverAnOldEntry(t *testing.T) {
 }
 
 func TestFailedLoginRegistersNothing(t *testing.T) {
-	denied := &secretstore.Error{Op: "delete", Backend: "keychain", Kind: secretstore.KindAccessDenied}
+	denied := &secretstore.Error{Op: "save", Backend: "keychain", Kind: secretstore.KindAccessDenied}
+	n := newNativeHarness(t, "darwin", nil)
+	n.seed("credentials", "old")
+	n.backend.faults["save account:default"] = denied
+
+	n.failure(n.invoke("auth", "login", "--api-key", exampleKey, "--token", exampleToken),
+		"KEYRING_WRITE_DENIED", errx.CodeAuth)
+	if n.has("account:default") {
+		t.Error("a failed login wrote the new item")
+	}
+	if !n.has("credentials") {
+		t.Error("a failed write removed the pre-accounts item")
+	}
+	if names := n.registered(); len(names) != 0 {
+		t.Errorf("a failed login registered %v", names)
+	}
+}
+
+func TestLoginKeepsTheNewCredentialsWhenTheLegacyItemStays(t *testing.T) {
+	const hint = "the new credentials are stored; run 'trello-cli auth login --account default' again to remove the old entry ('trello-cli auth logout --account default' removes it together with the new credentials)"
 	tests := []struct {
-		name  string
-		fault string
+		name    string
+		failure error
+		reason  string
+		code    errx.Code
+		hint    string
 	}{
-		{"legacy item cannot be removed", "delete credentials"},
-		{"new item cannot be written", "save account:default"},
+		{
+			name:    "removal denied",
+			failure: &secretstore.Error{Op: "delete", Backend: "keychain", Kind: secretstore.KindAccessDenied},
+			reason:  "KEYRING_WRITE_DENIED", code: errx.CodeAuth,
+			hint: hint + "; or remove the item with service 'trello-cli' and account 'credentials' in Keychain Access",
+		},
+		{name: "removal timed out", failure: context.DeadlineExceeded, reason: "TIMEOUT", code: errx.CodeRetryable, hint: hint},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			n := newNativeHarness(t, "darwin", nil)
 			n.seed("credentials", "old")
-			n.backend.faults[tt.fault] = denied
+			n.backend.faults["delete credentials"] = tt.failure
 
-			n.failure(n.invoke("auth", "login", "--api-key", exampleKey, "--token", exampleToken),
-				"KEYRING_WRITE_DENIED", errx.CodeAuth)
-			if n.has("account:default") {
-				t.Error("a failed login wrote the new item")
+			e := n.failure(n.invoke("auth", "login", "--api-key", exampleKey, "--token", exampleToken), tt.reason, tt.code)
+			if e.Hint != tt.hint {
+				t.Errorf("hint = %q, want %q", e.Hint, tt.hint)
 			}
-			if names := n.registered(); len(names) != 0 {
-				t.Errorf("a failed login registered %v", names)
+			if !n.has("account:default") || !n.has("credentials") {
+				t.Error("want both the new item and the legacy item")
+			}
+			if names := n.registered(); !slices.Equal(names, []string{"default"}) {
+				t.Errorf("registered = %v, want [default]", names)
 			}
 		})
+	}
+}
+
+// Every change of stored credentials waits for the write lock, and gives up
+// without touching anything. The commands run side by side so that the whole
+// test waits out the lock once.
+func TestCredentialChangesRefuseWhileAnotherProcessHoldsTheLock(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		n    *nativeHarness
+		got  errx.Code
+	}{
+		{name: "login", args: []string{"--account", "new", "auth", "login", "--api-key", exampleKey, "--token", exampleToken}},
+		{name: "logout", args: []string{"--account", "work", "auth", "logout"}},
+		{name: "rename", args: []string{"auth", "rename", "work", "new"}},
+		{name: "default", args: []string{"auth", "default", "home"}},
+	}
+	const seed = `{"version":1,"default":"work","accounts":["home","work"]}`
+	for i := range tests {
+		tt := &tests[i]
+		tt.n = newNativeHarness(t, "darwin", nil)
+		tt.n.writeRegistry(seed)
+		tt.n.app.registry = auth.NewRegistry()
+		lock := filepath.Join(filepath.Dir(tt.n.app.registry.Path()), "credentials.lock")
+		unlock, err := lockfile.Exclusive(context.Background(), lock, 0)
+		if err != nil {
+			t.Fatalf("take the lock: %v", err)
+		}
+		t.Cleanup(unlock)
+
+		// Before the environment moves on to the next command's directory.
+		tt.n.success(tt.n.run(append([]string{"--dry-run"}, tt.args...)...))
+	}
+
+	var wg sync.WaitGroup
+	for i := range tests {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			tests[i].got = tests[i].n.run(tests[i].args...)
+		}()
+	}
+	wg.Wait()
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.n.t = t
+			tt.n.failure(tt.got, "KEYRING_CONTENDED", errx.CodeRetryable)
+			if tt.n.opens != 0 || len(tt.n.backend.calls) != 0 {
+				t.Errorf("the store was used: %d opens, %v", tt.n.opens, tt.n.backend.calls)
+			}
+			raw, err := os.ReadFile(tt.n.app.registry.Path())
+			if err != nil || string(raw) != seed {
+				t.Errorf("registry = %s (%v), want it untouched", raw, err)
+			}
+		})
+	}
+}
+
+func TestCredentialChangesReleaseTheLock(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{"logout", []string{"--account", "work", "auth", "logout"}},
+		{"rename", []string{"auth", "rename", "work", "new"}},
+		{"default", []string{"auth", "default", "work"}},
+		{"a refused rename", []string{"auth", "rename", "absent", "new"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			n := newNativeHarness(t, "darwin", nil)
+			n.login("work")
+			n.invoke(tt.args...)
+
+			lock := filepath.Join(filepath.Dir(auth.NewRegistry().Path()), "credentials.lock")
+			unlock, err := lockfile.Exclusive(context.Background(), lock, 0)
+			if err != nil {
+				t.Fatalf("the lock is still held: %v", err)
+			}
+			unlock()
+		})
+	}
+}
+
+func TestLogoutOfANameTooLongToAddress(t *testing.T) {
+	long := strings.Repeat("a", 121)
+	removal := map[string]string{
+		"darwin":  "remove the item with service 'trello-cli' and account 'account:" + long + "' in Keychain Access",
+		"linux":   "unlock the keyring, then run 'secret-tool clear service trello-cli username account:" + long + "'",
+		"windows": "remove the Generic Credential named 'trello-cli:account:" + long + "' in Windows Credential Manager",
+	}
+	for _, goos := range []string{"darwin", "linux", "windows"} {
+		t.Run(goos+"/a registered name is forgotten and reported", func(t *testing.T) {
+			n := newNativeHarness(t, goos, nil)
+			n.writeRegistry(`{"version":1,"default":"` + long + `","accounts":["` + long + `"]}`)
+
+			n.success(n.invoke("--account", long, "--dry-run", "auth", "logout"))
+			if !slices.Contains(n.registered(), long) {
+				t.Fatal("a dry run forgot the name")
+			}
+			e := n.failure(n.invoke("--account", long, "auth", "logout"), "KEYRING_OLD_ENTRY_REMAINS", errx.CodeAuth)
+			if want := removal[goos] + "; then revoke that token in Trello and use a new one"; e.Hint != want {
+				t.Errorf("hint = %q, want %q", e.Hint, want)
+			}
+			if n.opens != 0 || len(n.backend.calls) != 0 {
+				t.Errorf("the store was used: %d opens, %v", n.opens, n.backend.calls)
+			}
+			if names := n.registered(); len(names) != 0 {
+				t.Errorf("still registered: %v", names)
+			}
+			// Now unregistered, it is just an invalid name: still no success.
+			n.failure(n.invoke("--account", long, "auth", "logout"), "USAGE", errx.CodeUsage)
+		})
+	}
+
+	refused := []struct {
+		name     string
+		registry string
+		args     []string
+	}{
+		{"login", `{"version":1,"accounts":["` + long + `"]}`, []string{"--account", long, "auth", "login", "--api-key", exampleKey, "--token", exampleToken}},
+		{"rename from", `{"version":1,"accounts":["` + long + `"]}`, []string{"auth", "rename", long, "new"}},
+		{"rename to", olderRegistry, []string{"auth", "rename", "work", long}},
+	}
+	for _, tt := range refused {
+		t.Run(tt.name+" still refuses the length", func(t *testing.T) {
+			n := newNativeHarness(t, "darwin", nil)
+			n.writeRegistry(tt.registry)
+
+			n.failure(n.invoke(tt.args...), "USAGE", errx.CodeUsage)
+			if len(n.backend.calls) != 0 {
+				t.Errorf("the store was used: %v", n.backend.calls)
+			}
+		})
+	}
+}
+
+func TestLogoutOfAnUnregisteredNameAfterNamesWereLost(t *testing.T) {
+	const clean = `{"version":1,"accounts":[]}`
+	tests := []struct {
+		name     string
+		registry string
+		record   string
+	}{
+		{name: "damaged registry", registry: "not json"},
+		{name: "registry of another version", registry: `{"version":9}`},
+		{name: "names recorded as lost", registry: clean, record: `{"version":1,"namesLost":true}`},
+		{name: "damaged record", registry: clean, record: "not json"},
+	}
+	for _, goos := range []string{"linux", "windows", "darwin"} {
+		for _, tt := range tests {
+			t.Run(goos+"/"+tt.name, func(t *testing.T) {
+				n := newNativeHarness(t, goos, nil)
+				n.writeRegistry(tt.registry)
+				if tt.record != "" {
+					path := filepath.Join(filepath.Dir(auth.NewRegistry().Path()), "old-entries.json")
+					if err := os.WriteFile(path, []byte(tt.record), 0o600); err != nil {
+						t.Fatalf("write record: %v", err)
+					}
+				}
+
+				got := n.invoke("--account", "work", "auth", "logout")
+				if goos == "darwin" {
+					n.success(got)
+					return
+				}
+				n.failure(got, "KEYRING_OLD_ENTRY_REMAINS", errx.CodeAuth)
+				n.success(n.invoke("--account", "work", "auth", "logout"))
+			})
+		}
 	}
 }
 

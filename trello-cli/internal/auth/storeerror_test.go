@@ -20,6 +20,22 @@ const (
 	duringDelete = "delete"
 )
 
+const (
+	loginLegacyDelete   = "login legacy delete"
+	legacyRemainsHint   = "the new credentials are stored; run 'trello-cli auth login --account default' again to remove the old entry ('trello-cli auth logout --account default' removes it together with the new credentials)"
+	legacyRemainsByHand = "; or remove the item with service 'trello-cli' and account 'credentials' in Keychain Access"
+)
+
+// assertLegacyRemains checks the type a caller uses to decide that the new
+// credentials are stored.
+func assertLegacyRemains(t *testing.T, err error, want bool) {
+	t.Helper()
+	var remains *LegacyItemRemainsError
+	if got := errors.As(err, &remains); got != want {
+		t.Errorf("is a LegacyItemRemainsError = %v, want %v", got, want)
+	}
+}
+
 // trigger is one store call that can fail, reached through a public method.
 type trigger struct {
 	name    string
@@ -161,14 +177,21 @@ func TestStoreErrorMapping(t *testing.T) {
 				failure := tt.failure
 				err, f := failWith(t, context.Background(), tt.goos, tr, &failure)
 				hint := strings.NewReplacer("{account}", tr.account, "{item}", tr.item).Replace(tt.hint)
-				assertContract(t, err, tt.reason, tt.code, hint)
-
-				// Nothing was stored by a write that failed.
-				if _, ok := f.backend.stored(t, "account:"+tr.account); ok {
-					t.Error("a failed operation left an item behind")
+				afterSave := tr.name == loginLegacyDelete
+				if afterSave {
+					hint = legacyRemainsHint
+					if failure.Backend == "keychain" && failure.Kind == secretstore.KindAccessDenied &&
+						failure.Reason != secretstore.ReasonKeychainUnusable {
+						hint += legacyRemainsByHand
+					}
 				}
-				if tr.name == "login legacy delete" && slices.Contains(f.backend.calls, "save account:default") {
-					t.Errorf("login saved although the legacy item stayed: %v", f.backend.calls)
+				assertContract(t, err, tt.reason, tt.code, hint)
+				assertLegacyRemains(t, err, afterSave)
+
+				// Only a failed removal of the legacy item follows a
+				// completed write.
+				if _, ok := f.backend.stored(t, "account:"+tr.account); ok != afterSave {
+					t.Errorf("new item stored = %v, want %v", ok, afterSave)
 				}
 			})
 		}
@@ -193,9 +216,19 @@ func TestStoreContextErrorsPassThrough(t *testing.T) {
 					t.Fatalf("error = %v, want %v", err, tt.err)
 				}
 				var typed *errx.Error
-				if errors.As(err, &typed) {
-					t.Errorf("a context failure became %s", typed.Reason)
+				if tr.name != loginLegacyDelete {
+					if errors.As(err, &typed) {
+						t.Errorf("a context failure became %s", typed.Reason)
+					}
+					return
 				}
+				// The write already happened, so the hint must say so.
+				reason := "CANCELED"
+				if errors.Is(tt.err, context.DeadlineExceeded) {
+					reason = "TIMEOUT"
+				}
+				assertContract(t, err, reason, errx.CodeRetryable, legacyRemainsHint)
+				assertLegacyRemains(t, err, true)
 			})
 		}
 	}
@@ -205,7 +238,11 @@ func TestStoreUnclassifiedErrorIsInternalAndRedacted(t *testing.T) {
 	for _, tr := range triggers() {
 		t.Run(tr.name, func(t *testing.T) {
 			err, _ := failWith(t, context.Background(), "darwin", tr, errors.New("provider said "+testToken))
-			assertContract(t, err, "INTERNAL", errx.CodeInternal, "this is a bug in trello-cli; do not retry")
+			hint := "this is a bug in trello-cli; do not retry"
+			if tr.name == loginLegacyDelete {
+				hint = legacyRemainsHint
+			}
+			assertContract(t, err, "INTERNAL", errx.CodeInternal, hint)
 		})
 	}
 }

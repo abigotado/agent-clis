@@ -108,6 +108,33 @@ func storeUnavailable(goos string, failure *secretstore.Error) *errx.Error {
 	}
 }
 
+// LegacyItemRemainsError reports a login that stored the new credentials but
+// could not remove the pre-accounts item. It unwraps to the contract error.
+type LegacyItemRemainsError struct{ cause *errx.Error }
+
+func (e *LegacyItemRemainsError) Error() string { return e.cause.Error() }
+
+func (e *LegacyItemRemainsError) Unwrap() error { return e.cause }
+
+// legacyItemRemains keeps the code of the usual mapping and replaces its hint,
+// which would otherwise read as if nothing had been stored.
+func legacyItemRemains(goos, account string, err error) error {
+	mapped := errx.Translate(mapStoreError(goos, opSave, account, legacyUser, err))
+	var contract *errx.Error
+	if !errors.As(mapped, &contract) {
+		// Unreachable: the mapping returns contract or context errors only.
+		contract = errx.Internal("remove the old entry: %v", mapped)
+	}
+	hint := fmt.Sprintf("the new credentials are stored; run 'trello-cli auth login --account %[1]s' again to remove the old entry ('trello-cli auth logout --account %[1]s' removes it together with the new credentials)", account)
+	var failure *secretstore.Error
+	if errors.As(err, &failure) && failure.Backend == "keychain" &&
+		failure.Kind == secretstore.KindAccessDenied && failure.Reason != secretstore.ReasonKeychainUnusable {
+		hint += fmt.Sprintf("; or remove the item with service '%s' and account '%s' in Keychain Access", KeyringService, legacyUser)
+	}
+	contract.Hint = hint
+	return &LegacyItemRemainsError{cause: contract}
+}
+
 // reloginRequired reports an entry this build cannot use. cause may be nil.
 func reloginRequired(account string, cause error) error {
 	return errx.Auth("KEYRING_RELOGIN_REQUIRED", "the entry for account %q was stored by an older version or another build of trello-cli", account).

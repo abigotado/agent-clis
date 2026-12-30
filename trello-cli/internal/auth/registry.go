@@ -16,8 +16,9 @@ import (
 
 const registryVersion = 1
 
-// DefaultAccount is the name the legacy single-credential entry migrates to,
-// and the name used when a caller logs in without choosing one.
+// DefaultAccount is the name the pre-accounts entry belongs to, of which only
+// the existence is ever checked, and the name used when a caller logs in without
+// choosing one.
 const DefaultAccount = "default"
 
 // Registry records which accounts exist and which is the stored default.
@@ -29,6 +30,9 @@ type Registry struct {
 	path   string
 	loaded bool
 	data   registryFile
+	// old is kept in its own file; see oldEntryRecord. Once loaded, its
+	// NamesLost also covers a registry or record that cannot be read now.
+	old oldEntryRecord
 	// removed records names this invocation dropped, so merging with a
 	// concurrent writer's copy does not bring them back.
 	removed map[string]bool
@@ -42,12 +46,6 @@ type registryFile struct {
 	// An older binary that rewrites the file drops it, which fails closed and
 	// is correct, since its own login writes such an item.
 	NoOldEntry []string `json:"noOldEntry,omitempty"`
-	// OldEntryForgotten lists names that were removed while an old item could
-	// remain. They are never marked again.
-	OldEntryForgotten []string `json:"oldEntryForgotten,omitempty"`
-	// NamesLost records that a damaged file was replaced, so a name missing from
-	// Accounts is not known to be new and nothing more is marked.
-	NamesLost bool `json:"namesLost,omitempty"`
 }
 
 // diskState says how far the file on disk could be trusted.
@@ -122,6 +120,20 @@ func (r *Registry) NoOldEntry(name string) bool {
 	return slices.Contains(r.data.NoOldEntry, name)
 }
 
+// OldEntryUnaccounted reports whether removing name must say that an item from
+// an older trello-cli may remain. That is so for a registered name without a
+// mark, and for an unregistered one when the names that existed are unknown,
+// unless it was already reported and forgotten.
+func (r *Registry) OldEntryUnaccounted(name string) bool {
+	if r == nil || r.path == "" {
+		return false
+	}
+	if r.Has(name) {
+		return !r.NoOldEntry(name)
+	}
+	return r.old.NamesLost && !slices.Contains(r.old.Forgotten, name)
+}
+
 // Add registers an account, and makes it the default when it is the first one.
 func (r *Registry) Add(name string) error {
 	return r.add(name, "")
@@ -158,8 +170,8 @@ func (r *Registry) RemoveKeepingOldEntry(name string) error {
 		return nil
 	}
 	r.load()
-	if !slices.Contains(r.data.OldEntryForgotten, name) {
-		r.data.OldEntryForgotten = append(r.data.OldEntryForgotten, name)
+	if !slices.Contains(r.old.Forgotten, name) {
+		r.old.Forgotten = append(r.old.Forgotten, name)
 	}
 	return r.Remove(name)
 }
@@ -245,12 +257,6 @@ func (r *Registry) merge(onDisk registryFile) {
 	if r.data.Default == "" && onDisk.Default != "" && !r.removed[onDisk.Default] {
 		r.data.Default = onDisk.Default
 	}
-	for _, name := range onDisk.OldEntryForgotten {
-		if !slices.Contains(r.data.OldEntryForgotten, name) {
-			r.data.OldEntryForgotten = append(r.data.OldEntryForgotten, name)
-		}
-	}
-	r.data.NamesLost = r.data.NamesLost || onDisk.NamesLost
 }
 
 // oldEntryMarks is the list to write: what the disk says, plus the mark this
@@ -261,9 +267,9 @@ func (r *Registry) oldEntryMarks(onDisk registryFile, state diskState, mark stri
 	for _, name := range onDisk.NoOldEntry {
 		marked[name] = true
 	}
-	trusted := state != diskUnusable && !r.data.NamesLost
-	if mark != "" && trusted && !slices.Contains(onDisk.Accounts, mark) &&
-		!slices.Contains(r.data.OldEntryForgotten, mark) {
+	trusted := state != diskUnusable && !r.old.NamesLost
+	if mark != "" && trusted && !containsFold(onDisk.Accounts, mark) &&
+		!containsFold(r.old.Forgotten, mark) {
 		marked[mark] = true
 	}
 	var out []string
@@ -282,8 +288,14 @@ func (r *Registry) load() {
 	}
 	r.loaded = true
 	r.data = registryFile{Version: registryVersion}
-	if onDisk, state := r.readDisk(); state == diskParsed {
+	onDisk, state := r.readDisk()
+	if state == diskParsed {
 		r.data = onDisk
+	}
+	old, oldState := r.readOldEntries()
+	r.old = old
+	if state == diskUnusable || oldState == diskUnusable {
+		r.old.NamesLost = true
 	}
 }
 
@@ -305,13 +317,19 @@ func (r *Registry) save(mark string) error {
 	var writeErr error
 	lockErr := lockfile.With(r.path, func() error {
 		onDisk, state := r.readDisk()
+		old, oldState := r.readOldEntries()
 		r.merge(onDisk)
-		if state == diskUnusable {
-			r.data.NamesLost = true
+		r.mergeOldEntries(old)
+		if state == diskUnusable || oldState == diskUnusable {
+			r.old.NamesLost = true
 		}
 		r.data.NoOldEntry = r.oldEntryMarks(onDisk, state, mark)
 		r.data.Version = registryVersion
-		writeErr = r.write(dir)
+		// The record goes first: replacing a damaged registry before the loss
+		// is recorded would leave a clean file behind after a crash.
+		if writeErr = r.writeOldEntries(dir); writeErr == nil {
+			writeErr = writeJSON(dir, r.path, "account registry", r.data)
+		}
 		return nil
 	})
 	if lockErr != nil {
@@ -320,10 +338,11 @@ func (r *Registry) save(mark string) error {
 	return writeErr
 }
 
-func (r *Registry) write(dir string) error {
-	raw, err := json.MarshalIndent(r.data, "", "  ")
+// writeJSON replaces path atomically with value. what names the file in errors.
+func writeJSON(dir, path, what string, value any) error {
+	raw, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
-		return errx.Internal("encode account registry: %v", err)
+		return errx.Internal("encode %s: %v", what, err)
 	}
 	tmp, err := os.CreateTemp(dir, ".accounts-*.tmp")
 	if err != nil {
@@ -334,16 +353,16 @@ func (r *Registry) write(dir string) error {
 
 	if _, err := tmp.Write(raw); err != nil {
 		_ = tmp.Close()
-		return errx.Internal("write account registry: %v", err)
+		return errx.Internal("write %s: %v", what, err)
 	}
 	if err := tmp.Close(); err != nil {
-		return errx.Internal("close account registry: %v", err)
+		return errx.Internal("close %s: %v", what, err)
 	}
 	if err := os.Chmod(tmpName, 0o600); err != nil {
-		return errx.Internal("chmod account registry: %v", err)
+		return errx.Internal("chmod %s: %v", what, err)
 	}
-	if err := os.Rename(tmpName, r.path); err != nil {
-		return errx.Internal("replace account registry: %v", err)
+	if err := os.Rename(tmpName, path); err != nil {
+		return errx.Internal("replace %s: %v", what, err)
 	}
 	return nil
 }

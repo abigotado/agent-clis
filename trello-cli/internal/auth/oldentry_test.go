@@ -22,6 +22,102 @@ func writeRegistry(t *testing.T, content string) {
 	}
 }
 
+// writeRecord puts content in the old-entry record next to the registry.
+func writeRecord(t *testing.T, content string) {
+	t.Helper()
+	path := filepath.Join(filepath.Dir(NewRegistry().Path()), "old-entries.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("write record: %v", err)
+	}
+}
+
+// An older binary rewrites the registry without the fields it does not know,
+// and never touches the record.
+func TestOldEntryRecordSurvivesAnOlderRewrite(t *testing.T) {
+	tests := []struct {
+		name string
+		seed string
+		run  func() error
+		// name the later login uses.
+		later string
+	}{
+		{
+			name:  "a forgotten name stays unmarked",
+			seed:  `{"version":1,"accounts":["work"]}`,
+			run:   func() error { return NewRegistry().RemoveKeepingOldEntry("work") },
+			later: "work",
+		},
+		{
+			name:  "lost names stay lost",
+			seed:  "not json",
+			run:   func() error { return NewRegistry().Add("work") },
+			later: "home",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			isolateConfigDir(t)
+			writeRegistry(t, tt.seed)
+			if err := tt.run(); err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			writeRegistry(t, `{"version":1,"accounts":[]}`)
+
+			if err := NewRegistry().AddNoOldEntry(tt.later); err != nil {
+				t.Fatalf("AddNoOldEntry: %v", err)
+			}
+			if NewRegistry().NoOldEntry(tt.later) {
+				t.Errorf("%s was marked", tt.later)
+			}
+		})
+	}
+}
+
+func TestUntrustedOldEntryRecordNeverYieldsAMark(t *testing.T) {
+	tests := []struct {
+		name   string
+		record string
+	}{
+		{"not json", "not json"},
+		{"truncated", `{"version":1,"forgotten":[`},
+		{"another version", `{"version":2}`},
+		{"an unknown field", `{"version":1,"extra":true}`},
+		{"trailing data", `{"version":1} {}`},
+		{"empty file", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			isolateConfigDir(t)
+			writeRegistry(t, `{"version":1,"accounts":[]}`)
+			writeRecord(t, tt.record)
+
+			// The second login would mark its name had the record been
+			// rewritten clean by the first.
+			for _, name := range []string{"first", "second"} {
+				if err := NewRegistry().AddNoOldEntry(name); err != nil {
+					t.Fatalf("AddNoOldEntry(%s): %v", name, err)
+				}
+			}
+			if got := marksOnDisk(t); len(got) != 0 {
+				t.Errorf("noOldEntry = %v, want none", got)
+			}
+			raw, err := os.ReadFile(filepath.Join(filepath.Dir(NewRegistry().Path()), "old-entries.json"))
+			if err != nil {
+				t.Fatalf("read record: %v", err)
+			}
+			var record struct {
+				NamesLost bool `json:"namesLost"`
+			}
+			if err := json.Unmarshal(raw, &record); err != nil || !record.NamesLost {
+				t.Errorf("record = %s (%v), want one that says names were lost", raw, err)
+			}
+		})
+	}
+}
+
 // marksOnDisk reads the noOldEntry list as another invocation would.
 func marksOnDisk(t *testing.T) []string {
 	t.Helper()
@@ -57,6 +153,17 @@ func TestRegistryNoOldEntryMarks(t *testing.T) {
 		{name: "first login without a file is marked", run: login("work"), want: []string{"work"}},
 		{name: "a name new to a readable file is marked", seed: oldFormat, run: login("home"), want: []string{"home"}},
 		{name: "a name the older format already lists is not marked", seed: oldFormat, run: login("work")},
+		{name: "a name listed in another case is not marked", seed: `{"version":1,"accounts":["Work"]}`, run: login("work")},
+		{
+			name: "a name forgotten in another case is not marked",
+			seed: `{"version":1,"accounts":["Work"]}`,
+			run: func(*Registry) error {
+				if err := NewRegistry().RemoveKeepingOldEntry("Work"); err != nil {
+					return err
+				}
+				return NewRegistry().AddNoOldEntry("work")
+			},
+		},
 		{name: "a marked name stays marked on another login", seed: marked, run: login("work"), want: []string{"home", "work"}},
 		{name: "a garbage file never yields a mark", seed: "not json", run: login("work")},
 		{name: "a truncated file never yields a mark", seed: `{"version":1,"accounts":[`, run: login("work")},
@@ -152,7 +259,9 @@ func TestRegistryMarksFollowTheFileNotTheLoadedCopy(t *testing.T) {
 		name  string
 		start string
 		later string
-		run   func(*Registry) error
+		// record is the sidecar written since loading; empty means none.
+		record string
+		run    func(*Registry) error
 	}{
 		{
 			name:  "a mark withdrawn since loading is not restored",
@@ -167,16 +276,18 @@ func TestRegistryMarksFollowTheFileNotTheLoadedCopy(t *testing.T) {
 			run:   func(r *Registry) error { return r.AddNoOldEntry("work") },
 		},
 		{
-			name:  "a name forgotten since loading is not marked",
-			start: `{"version":1,"accounts":[]}`,
-			later: `{"version":1,"accounts":[],"oldEntryForgotten":["work"]}`,
-			run:   func(r *Registry) error { return r.AddNoOldEntry("work") },
+			name:   "a name forgotten since loading is not marked",
+			start:  `{"version":1,"accounts":[]}`,
+			later:  `{"version":1,"accounts":[]}`,
+			record: `{"version":1,"forgotten":["work"]}`,
+			run:    func(r *Registry) error { return r.AddNoOldEntry("work") },
 		},
 		{
-			name:  "names lost since loading stop marking",
-			start: `{"version":1,"accounts":[]}`,
-			later: `{"version":1,"accounts":[],"namesLost":true}`,
-			run:   func(r *Registry) error { return r.AddNoOldEntry("work") },
+			name:   "names lost since loading stop marking",
+			start:  `{"version":1,"accounts":[]}`,
+			later:  `{"version":1,"accounts":[]}`,
+			record: `{"version":1,"namesLost":true}`,
+			run:    func(r *Registry) error { return r.AddNoOldEntry("work") },
 		},
 	}
 	for _, tt := range tests {
@@ -186,6 +297,9 @@ func TestRegistryMarksFollowTheFileNotTheLoadedCopy(t *testing.T) {
 			reg := NewRegistry()
 			reg.List() // load the earlier snapshot
 			writeRegistry(t, tt.later)
+			if tt.record != "" {
+				writeRecord(t, tt.record)
+			}
 
 			if err := tt.run(reg); err != nil {
 				t.Fatalf("run: %v", err)

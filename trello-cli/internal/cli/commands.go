@@ -184,19 +184,30 @@ func (a *App) newAuthLoginCommand() *cobra.Command {
 			// stdout from a credential write that actually happened.
 			return a.plan("auth login", map[string]string{"account": name}, nil)
 		}
+		unlock, err := a.registry.LockWrites(ctx)
+		if err != nil {
+			return err
+		}
+		defer unlock()
 		var saveErr error
 		if loginStore, ok := a.store.(auth.LoginStore); ok {
 			saveErr = loginStore.SaveForLogin(ctx, name, creds)
 		} else {
 			saveErr = a.store.Save(ctx, name, creds)
 		}
-		if saveErr != nil {
+		// A surviving pre-accounts item still fails the command, but the new
+		// credential is stored and its name must be registered.
+		var legacyRemains *auth.LegacyItemRemainsError
+		if saveErr != nil && !errors.As(saveErr, &legacyRemains) {
 			return saveErr
 		}
 		// Registered after the credential lands, so a failed write never
 		// leaves a name pointing at nothing.
 		if err := a.registry.AddNoOldEntry(name); err != nil {
 			return err
+		}
+		if saveErr != nil {
+			return saveErr
 		}
 		view.Default = a.registry.Default() == name
 		if a.mayKeepOldEntry(name) {
@@ -290,7 +301,7 @@ func (a *App) newAuthDefaultCommand() *cobra.Command {
 			annotationMutates: "true",
 		},
 	}
-	return a.newCommand(cmd, func(_ context.Context, _ *cobra.Command, args []string) error {
+	return a.newCommand(cmd, func(ctx context.Context, _ *cobra.Command, args []string) error {
 		name := args[0]
 		// --account means "the account this invocation acts on" everywhere
 		// else, so silently ignoring it here would be the one inconsistency in
@@ -304,6 +315,12 @@ func (a *App) newAuthDefaultCommand() *cobra.Command {
 		if a.dryRun {
 			return a.plan("auth default", map[string]string{"account": name}, nil)
 		}
+		// Unlocked, this could write back a name a concurrent logout removed.
+		unlock, err := a.registry.LockWrites(ctx)
+		if err != nil {
+			return err
+		}
+		defer unlock()
 		if err := a.registry.SetDefault(name); err != nil {
 			return err
 		}
@@ -349,6 +366,15 @@ func (a *App) newAuthRenameCommand() *cobra.Command {
 		}
 		if from == to {
 			return errx.Usage("the new name is the same as the old one")
+		}
+		// Taken before the registry checks, so that they still hold when the
+		// change is made.
+		if !a.dryRun {
+			unlock, err := a.registry.LockWrites(ctx)
+			if err != nil {
+				return err
+			}
+			defer unlock()
 		}
 		if !a.registry.Has(from) {
 			return errx.NotFound("account", from, nil)
@@ -417,22 +443,39 @@ func (a *App) newAuthLogoutCommand() *cobra.Command {
 			"On Linux and Windows, if an older version may have stored an entry for the\n" +
 			"account, the current entry is removed and the account forgotten, and the\n" +
 			"command then fails with KEYRING_OLD_ENTRY_REMAINS and says how to remove\n" +
-			"the old one by hand.",
+			"the old one by hand. On any platform it does the same for an account name\n" +
+			"longer than 120 bytes, which this version cannot address.",
 		Args: cobra.NoArgs,
 		Annotations: map[string]string{
 			annotationMutates: "true",
 		},
 	}
 	return a.newCommand(cmd, func(ctx context.Context, _ *cobra.Command, _ []string) error {
-		name, err := a.targetAccount()
-		if err != nil {
-			return err
+		name, nameErr := a.targetAccount()
+		// Only a name an older version registered gets past the length limit:
+		// it can be forgotten, though the store cannot address it.
+		oversized := nameErr != nil && auth.OversizedAccountName(a.account) && a.registry.Has(a.account)
+		if oversized {
+			name = a.account
+		} else if nameErr != nil {
+			return nameErr
 		}
 		if a.dryRun {
 			return a.plan("auth logout", map[string]string{"account": name}, nil)
 		}
+		unlock, err := a.registry.LockWrites(ctx)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		if oversized {
+			if err := a.registry.RemoveKeepingOldEntry(name); err != nil {
+				return err
+			}
+			return auth.OversizedNameAfterLogout(a.goos, name)
+		}
 		// Asked before the name is forgotten, which clears what answers it.
-		oldEntry := a.registry.Has(name) && a.mayKeepOldEntry(name)
+		oldEntry := auth.MayKeepOldEntry(a.goos) && a.registry.OldEntryUnaccounted(name)
 		if err := a.store.Delete(ctx, name); err != nil {
 			return err
 		}

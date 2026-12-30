@@ -88,7 +88,9 @@ no supported installer runs `xattr` or otherwise bypasses Gatekeeper.
 - A token you pasted into your own shell history or exported into a shared
   environment.
 - On Linux and Windows, credential access by another process already running as
-  the same local user. Exposure to a different local user remains in scope.
+  the same local user. On macOS a Keychain item is limited to the binary that
+  wrote it, so reaching it from another program without a dialog is in scope.
+  Exposure to a different local user is in scope everywhere.
 - Compromise of the machine, its user account, or its OS keychain. The keychain
   is a trust boundary this tool relies on; it does not replace it.
 - Reports produced solely by a scanner, with no path from the finding to an

@@ -115,15 +115,20 @@ call when more than one exists.
 Never print, log, or paste an API key or token. On exit 5, follow `hint` and ask
 the user to take that action; do not look for credentials yourself.
 
-- `KEYRING_RELOGIN_REQUIRED`: the user runs `auth login` for that account. On
+- `KEYRING_RELOGIN_REQUIRED`: the user follows `hint`, which ends in `auth
+  login` for that account (on Linux it may first ask to unlock the keyring). On
   macOS this is expected after every rebuild or upgrade of trello-cli.
 - `KEYRING_LOCKED`, `KEYRING_UNAVAILABLE`, `KEYRING_WRITE_DENIED`,
   `KEYRING_WRITE_FAILED`: the credential is not known to be missing. Do not ask
   for a new login.
-- `KEYRING_OLD_ENTRY_REMAINS` (Linux, Windows): an older version's entry may
+- `KEYRING_OLD_ENTRY_REMAINS` from `auth logout`: an older version's entry may
   still be stored. Tell the user to remove it as `hint` says and revoke that
   token; do not report the logout as complete. It is said once: a second logout
   succeeds without finding the old entry, so do not retry to clear the error.
+- `KEYRING_OLD_ENTRY_REMAINS` from `auth rename`: nothing changed. The user logs
+  in under the new name first, then logs out the old one, as `hint` says.
+- `KEYRING_CONTENDED` (exit 6): another trello-cli call is changing
+  credentials; retry.
 - `KEYCHAIN_MIGRATION_RETIRED`: `auth migrate-keychain` no longer does anything.
 
 ## Output economy

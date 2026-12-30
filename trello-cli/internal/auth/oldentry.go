@@ -22,6 +22,11 @@ func MayKeepOldEntry(goos string) bool {
 // oldEntryRemoval tells the user how to remove the old item by hand. It never
 // suggests 'secret-tool search', which prints the secret.
 func oldEntryRemoval(goos, account string) string {
+	// Reached only for a name too long to address: otherwise removing an
+	// account removes the old item on macOS too.
+	if platform(goos) == "darwin" {
+		return fmt.Sprintf("remove the item with service '%s' and account '%s' in Keychain Access", KeyringService, entryName(account))
+	}
 	if platform(goos) == "windows" {
 		removal := fmt.Sprintf("remove the Generic Credential named '%s:%s' in Windows Credential Manager", KeyringService, entryName(account))
 		if account == DefaultAccount {
@@ -46,6 +51,14 @@ func OldEntryNote(goos, account string) string {
 // name, but cannot vouch for an old item.
 func OldEntryAfterLogout(goos, account string) error {
 	return errx.Auth("KEYRING_OLD_ENTRY_REMAINS", "the current entry and the name of account %q were removed, but an entry stored by an older trello-cli may remain; the name is forgotten, so another logout will succeed without finding it", account).
+		WithHint("%s; then revoke that token in Trello and use a new one", oldEntryRemoval(goos, account))
+}
+
+// OversizedNameAfterLogout reports the logout of a registered name longer than
+// the store can address: the name is forgotten, and nothing in the store was
+// touched.
+func OversizedNameAfterLogout(goos, account string) error {
+	return errx.Auth("KEYRING_OLD_ENTRY_REMAINS", "the name of account %q was removed, but the entry an older trello-cli stored under it was not: this version cannot address a name longer than %d bytes", account, maxAccountNameBytes).
 		WithHint("%s; then revoke that token in Trello and use a new one", oldEntryRemoval(goos, account))
 }
 

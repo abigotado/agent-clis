@@ -179,9 +179,11 @@ func (s *NativeStore) Save(ctx context.Context, account string, creds Credential
 }
 
 // SaveForLogin writes credentials the user just supplied. For the default
-// account it first removes the pre-accounts item, and writes nothing when that
-// fails. On Linux it may ask to unlock the keyring, which works only when this
-// is the first store use of the process.
+// account it then removes the pre-accounts item, so a failed write leaves that
+// item untouched; if only the removal fails, the error is a
+// [*LegacyItemRemainsError] and the new credentials are stored. On Linux it may
+// ask to unlock the keyring, which works only when this is the first store use
+// of the process.
 func (s *NativeStore) SaveForLogin(ctx context.Context, account string, creds Credentials) error {
 	value, err := prepareSave(ctx, account, creds)
 	if err != nil {
@@ -197,13 +199,13 @@ func (s *NativeStore) SaveForLogin(ctx context.Context, account string, creds Cr
 	if err != nil {
 		return mapStoreError(s.goos, opOpen, account, item, err)
 	}
-	if account == DefaultAccount {
-		if err := store.Delete(ctx, itemKey(legacyUser)); err != nil {
-			return mapStoreError(s.goos, opSave, account, legacyUser, err)
-		}
-	}
 	if err := store.Save(ctx, itemKey(item), value); err != nil {
 		return mapStoreError(s.goos, opSave, account, item, err)
+	}
+	if account == DefaultAccount {
+		if err := store.Delete(ctx, itemKey(legacyUser)); err != nil {
+			return legacyItemRemains(s.goos, account, err)
+		}
 	}
 	return nil
 }

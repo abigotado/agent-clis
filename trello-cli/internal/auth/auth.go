@@ -29,7 +29,9 @@ const (
 	// accountPrefix namespaces one keychain entry per account.
 	accountPrefix = "account:"
 	// legacyUser is the single-account entry written before accounts existed.
-	// It is read as [DefaultAccount] so an existing login keeps working.
+	// Only its existence is checked, never its value: it turns a load of
+	// [DefaultAccount] into a login request, and login or logout of that
+	// account removes it.
 	legacyUser = "credentials"
 
 	// EnvAPIKey and EnvToken supply credentials directly.
@@ -89,15 +91,28 @@ func ValidateAccountName(name string) error {
 		return errx.Usage("account name is longer than %d bytes", maxAccountNameBytes).
 			WithHint("choose a shorter account name")
 	}
+	if !accountNameCharsAllowed(name) {
+		return errx.Usage("account name %q may use only letters, digits, dash, underscore, and dot", name)
+	}
+	return nil
+}
+
+// OversizedAccountName reports a name that is well formed but longer than the
+// store can address. An older trello-cli could register one.
+func OversizedAccountName(name string) bool {
+	return len(name) > maxAccountNameBytes && accountNameCharsAllowed(name)
+}
+
+func accountNameCharsAllowed(name string) bool {
 	for _, r := range name {
 		switch {
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
 		case r == '-', r == '_', r == '.':
 		default:
-			return errx.Usage("account name %q may use only letters, digits, dash, underscore, and dot", name)
+			return false
 		}
 	}
-	return nil
+	return true
 }
 
 // Store persists credentials per account. It is an interface so tests can
@@ -181,7 +196,7 @@ func (r Resolver) Resolve(ctx context.Context) (Resolution, error) {
 		return r.fromStore(ctx, names[0], false)
 	}
 	// Nothing named anything: try the implicit default, which is also where a
-	// pre-accounts login is found.
+	// surviving pre-accounts item is reported.
 	return r.fromStore(ctx, DefaultAccount, false)
 }
 
