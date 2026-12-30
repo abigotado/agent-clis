@@ -137,7 +137,7 @@ func (r *Registry) OldEntryUnaccounted(name string) bool {
 	if slices.ContainsFunc(r.data.Accounts, func(other string) bool {
 		return strings.EqualFold(other, name) && !r.NoOldEntry(other)
 	}) {
-		return true
+		return !slices.Contains(r.old.Forgotten, name)
 	}
 	return r.old.NamesLost && !slices.Contains(r.old.Forgotten, name)
 }
