@@ -2,6 +2,8 @@ module github.com/abigotado/agent-clis/trello-cli
 
 go 1.24.1
 
+toolchain go1.27.5
+
 require (
 	github.com/spf13/cobra v1.10.2
 	github.com/zalando/go-keyring v0.2.8
