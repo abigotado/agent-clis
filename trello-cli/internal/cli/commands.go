@@ -475,8 +475,9 @@ func (a *App) newAuthLogoutCommand() *cobra.Command {
 			return auth.OversizedNameAfterLogout(a.goos, name)
 		}
 		// Asked before the name is forgotten, which clears what answers it.
-		oldEntry := auth.MayKeepOldEntry(a.goos) && a.registry.OldEntryUnaccounted(name)
-		other := a.registry.OtherSpelling(name)
+		oldEntry := auth.MayKeepOldEntry(a.goos) && a.registry.OldEntryUnaccounted(a.goos, name)
+		other := a.registry.OtherSpelling(a.goos, name)
+		twin := a.registry.HasOtherSpelling(name)
 		if err := a.store.Delete(ctx, name); err != nil {
 			return err
 		}
@@ -491,7 +492,7 @@ func (a *App) newAuthLogoutCommand() *cobra.Command {
 			return auth.OldEntryUnderOtherSpelling(a.goos, name, other)
 		}
 		if oldEntry {
-			return auth.OldEntryAfterLogout(a.goos, name)
+			return auth.OldEntryAfterLogout(a.goos, name, twin)
 		}
 		return a.out.Success(accountView{Account: name, Source: auth.SourceNone})
 	})

@@ -125,7 +125,7 @@ func (r *Registry) NoOldEntry(name string) bool {
 // an older trello-cli may remain. That is so for a registered name without a
 // mark, and for an unregistered one when the names that existed are unknown,
 // unless it was already reported and forgotten.
-func (r *Registry) OldEntryUnaccounted(name string) bool {
+func (r *Registry) OldEntryUnaccounted(goos, name string) bool {
 	if r == nil || r.path == "" {
 		return false
 	}
@@ -134,17 +134,18 @@ func (r *Registry) OldEntryUnaccounted(name string) bool {
 	}
 	// Not remembered as reported: an older version may register the other
 	// spelling after an earlier report.
-	if r.OtherSpelling(name) != "" {
+	if r.OtherSpelling(goos, name) != "" {
 		return true
 	}
 	return r.old.NamesLost && !slices.Contains(r.old.Forgotten, name)
 }
 
-// OtherSpelling returns a registered account that differs from the unregistered
-// name only in case and may have an old item. Older versions' Windows targets
-// ignored case, so removing "work" must not pass over the item of "Work".
-func (r *Registry) OtherSpelling(name string) string {
-	if r.Has(name) {
+// OtherSpelling returns, on Windows, a registered account that differs from the
+// unregistered name only in case and may have an old item. Older versions'
+// targets ignored case there, so removing "work" must not pass over the item
+// stored for "Work". The current items of the two are separate.
+func (r *Registry) OtherSpelling(goos, name string) string {
+	if platform(goos) != "windows" || r.Has(name) {
 		return ""
 	}
 	for _, other := range r.List() {
@@ -153,6 +154,14 @@ func (r *Registry) OtherSpelling(name string) string {
 		}
 	}
 	return ""
+}
+
+// HasOtherSpelling reports whether a registered account differs from name only
+// in case.
+func (r *Registry) HasOtherSpelling(name string) bool {
+	return slices.ContainsFunc(r.List(), func(other string) bool {
+		return other != name && strings.EqualFold(other, name)
+	})
 }
 
 // Add registers an account, and makes it the default when it is the first one.

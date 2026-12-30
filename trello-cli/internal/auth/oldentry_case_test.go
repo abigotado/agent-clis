@@ -24,7 +24,7 @@ func TestOldEntryUnaccountedIgnoresCase(t *testing.T) {
 				t.Fatal(err)
 			}
 			registry := &Registry{path: path}
-			if got := registry.OldEntryUnaccounted(tc.logout); got != tc.want {
+			if got := registry.OldEntryUnaccounted("windows", tc.logout); got != tc.want {
 				t.Fatalf("OldEntryUnaccounted(%q) = %v, want %v", tc.logout, got, tc.want)
 			}
 			if !tc.want {
@@ -35,7 +35,7 @@ func TestOldEntryUnaccountedIgnoresCase(t *testing.T) {
 			if err := registry.RemoveKeepingOldEntry(tc.logout); err != nil {
 				t.Fatal(err)
 			}
-			if !(&Registry{path: path}).OldEntryUnaccounted(tc.logout) {
+			if !(&Registry{path: path}).OldEntryUnaccounted("windows", tc.logout) {
 				t.Fatalf("OldEntryUnaccounted(%q) silenced by an earlier report", tc.logout)
 			}
 		})

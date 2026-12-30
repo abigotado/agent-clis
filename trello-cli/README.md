@@ -135,9 +135,10 @@ such an entry may exist, `auth logout` removes what this version stored, forgets
 the name and fails with `KEYRING_OLD_ENTRY_REMAINS`. It says this once: the name
 is forgotten, so a second logout succeeds without finding the old entry, and that
 success does not mean the entry is gone. A later login under the name mentions it
-again, and logging that out fails the same way. The exception to saying it once:
-while a name differing only in case is still registered, logout keeps reporting
-it, so log that one out too. Remove the old entry, then revoke its token:
+again, and logging that out fails the same way. On Windows, where older entries
+ignored case, logout of `work` keeps reporting while `Work` is still registered;
+the current login of `Work` is separate and stays. Remove the old entry, then
+revoke its token:
 
 - Linux (unlock the keyring first):
   `secret-tool clear service trello-cli username account:NAME`

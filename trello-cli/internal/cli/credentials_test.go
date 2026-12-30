@@ -287,12 +287,56 @@ func TestLogoutAfterAnOlderVersionRegistersAnotherSpelling(t *testing.T) {
 
 	n.writeRegistry(`{"version":1,"accounts":["Work"]}`)
 	e := n.failure(n.invoke("--account", "work", "auth", "logout"), "KEYRING_OLD_ENTRY_REMAINS", errx.CodeAuth)
-	if want := "run 'trello-cli auth logout --account Work'"; !strings.HasPrefix(e.Hint, want) {
-		t.Errorf("hint = %q, want prefix %q", e.Hint, want)
+	if want := `may be the old entry of account "Work"`; !strings.Contains(e.Hint, want) {
+		t.Errorf("hint = %q, want it to contain %q", e.Hint, want)
 	}
 
 	n.failure(n.invoke("--account", "Work", "auth", "logout"), "KEYRING_OLD_ENTRY_REMAINS", errx.CodeAuth)
 	n.success(n.invoke("--account", "work", "auth", "logout"))
+}
+
+// Two spellings from an older version are separate current accounts, so logging
+// one out must never advise removing the other.
+func TestLogoutNeverAdvisesRemovingAnotherSpelling(t *testing.T) {
+	tests := []struct {
+		goos string
+		// wantSecond is set when the repeated logout still warns.
+		wantSecond bool
+	}{
+		{goos: "linux"},
+		{goos: "windows", wantSecond: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.goos, func(t *testing.T) {
+			n := newNativeHarness(t, tt.goos, nil)
+			n.writeRegistry(`{"version":1,"accounts":["work","Work"]}`)
+			n.login("Work")
+
+			first := n.failure(n.invoke("--account", "work", "auth", "logout"), "KEYRING_OLD_ENTRY_REMAINS", errx.CodeAuth)
+			if strings.Contains(first.Error.Message, "will succeed") {
+				t.Errorf("message promises a successful retry: %q", first.Error.Message)
+			}
+			texts := []string{first.Error.Message, first.Hint}
+			got := n.invoke("--account", "work", "auth", "logout")
+			if tt.wantSecond {
+				e := n.failure(got, "KEYRING_OLD_ENTRY_REMAINS", errx.CodeAuth)
+				texts = append(texts, e.Error.Message, e.Hint)
+			} else {
+				n.success(got)
+				if strings.Contains(first.Error.Message+first.Hint, "Work") {
+					t.Errorf("Linux names the other account: %q / %q", first.Error.Message, first.Hint)
+				}
+			}
+			for _, text := range texts {
+				if strings.Contains(text, "auth logout") {
+					t.Errorf("advises a logout: %q", text)
+				}
+			}
+			if !n.has("account:Work") || !slices.Contains(n.registered(), "Work") {
+				t.Error("the other account lost its current login")
+			}
+		})
+	}
 }
 
 // A name whose old item may still exist must not become "new" again by any
