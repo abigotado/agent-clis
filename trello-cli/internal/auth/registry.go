@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/abigotado/agent-clis/trello-cli/internal/lockfile"
 
@@ -130,6 +131,13 @@ func (r *Registry) OldEntryUnaccounted(name string) bool {
 	}
 	if r.Has(name) {
 		return !r.NoOldEntry(name)
+	}
+	// Older versions' Windows targets ignored case, so removing "work" must not
+	// pass over the item stored for a registered "Work".
+	if slices.ContainsFunc(r.data.Accounts, func(other string) bool {
+		return strings.EqualFold(other, name) && !r.NoOldEntry(other)
+	}) {
+		return true
 	}
 	return r.old.NamesLost && !slices.Contains(r.old.Forgotten, name)
 }

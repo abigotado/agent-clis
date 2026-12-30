@@ -125,6 +125,7 @@ the user to take that action; do not look for credentials yourself.
   still be stored. Tell the user to remove it as `hint` says and revoke that
   token; do not report the logout as complete. It is said once: a second logout
   succeeds without finding the old entry, so do not retry to clear the error.
+  For a name longer than 120 bytes a second logout is a usage error.
 - `KEYRING_OLD_ENTRY_REMAINS` from `auth rename`: nothing changed. The user logs
   in under the new name first, then logs out the old one, as `hint` says.
 - `KEYRING_CONTENDED` (exit 6): another trello-cli call is changing

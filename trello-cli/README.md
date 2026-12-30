@@ -145,8 +145,9 @@ its token:
 
 `auth rename` refuses such an account. Log in under the new name, then log out
 the old one. A login made before accounts existed is removed by `auth logout` or `auth
-login` of `default` on macOS. On Linux and Windows it is removed
-the same way under the name `credentials` if this version never listed it.
+login` of `default` on macOS. On Linux and Windows it is removed by hand:
+`secret-tool clear service trello-cli username credentials`, or the Generic
+Credential `trello-cli:credentials`.
 
 Known limits on Linux: a keyring that hides items while locked can look empty, so
 unlock it before `auth logout`; and `--timeout` may not bound every call to the
