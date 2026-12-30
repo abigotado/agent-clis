@@ -476,6 +476,7 @@ func (a *App) newAuthLogoutCommand() *cobra.Command {
 		}
 		// Asked before the name is forgotten, which clears what answers it.
 		oldEntry := auth.MayKeepOldEntry(a.goos) && a.registry.OldEntryUnaccounted(name)
+		other := a.registry.OtherSpelling(name)
 		if err := a.store.Delete(ctx, name); err != nil {
 			return err
 		}
@@ -485,6 +486,9 @@ func (a *App) newAuthLogoutCommand() *cobra.Command {
 		}
 		if err := forget(name); err != nil {
 			return err
+		}
+		if oldEntry && other != "" {
+			return auth.OldEntryUnderOtherSpelling(a.goos, name, other)
 		}
 		if oldEntry {
 			return auth.OldEntryAfterLogout(a.goos, name)

@@ -132,14 +132,27 @@ func (r *Registry) OldEntryUnaccounted(name string) bool {
 	if r.Has(name) {
 		return !r.NoOldEntry(name)
 	}
-	// Older versions' Windows targets ignored case, so removing "work" must not
-	// pass over the item stored for a registered "Work".
-	if slices.ContainsFunc(r.data.Accounts, func(other string) bool {
-		return strings.EqualFold(other, name) && !r.NoOldEntry(other)
-	}) {
-		return !slices.Contains(r.old.Forgotten, name)
+	// Not remembered as reported: an older version may register the other
+	// spelling after an earlier report.
+	if r.OtherSpelling(name) != "" {
+		return true
 	}
 	return r.old.NamesLost && !slices.Contains(r.old.Forgotten, name)
+}
+
+// OtherSpelling returns a registered account that differs from the unregistered
+// name only in case and may have an old item. Older versions' Windows targets
+// ignored case, so removing "work" must not pass over the item of "Work".
+func (r *Registry) OtherSpelling(name string) string {
+	if r.Has(name) {
+		return ""
+	}
+	for _, other := range r.List() {
+		if strings.EqualFold(other, name) && !r.NoOldEntry(other) {
+			return other
+		}
+	}
+	return ""
 }
 
 // Add registers an account, and makes it the default when it is the first one.

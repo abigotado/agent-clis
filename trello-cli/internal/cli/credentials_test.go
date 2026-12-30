@@ -278,6 +278,23 @@ func TestLogoutAndOldEntries(t *testing.T) {
 	}
 }
 
+// An older version may register another spelling of a name after its logout,
+// and on Windows that item answers to both.
+func TestLogoutAfterAnOlderVersionRegistersAnotherSpelling(t *testing.T) {
+	n := newNativeHarness(t, "windows", nil)
+	n.writeRegistry(`{"version":1,"accounts":["work"]}`)
+	n.failure(n.invoke("--account", "work", "auth", "logout"), "KEYRING_OLD_ENTRY_REMAINS", errx.CodeAuth)
+
+	n.writeRegistry(`{"version":1,"accounts":["Work"]}`)
+	e := n.failure(n.invoke("--account", "work", "auth", "logout"), "KEYRING_OLD_ENTRY_REMAINS", errx.CodeAuth)
+	if want := "run 'trello-cli auth logout --account Work'"; !strings.HasPrefix(e.Hint, want) {
+		t.Errorf("hint = %q, want prefix %q", e.Hint, want)
+	}
+
+	n.failure(n.invoke("--account", "Work", "auth", "logout"), "KEYRING_OLD_ENTRY_REMAINS", errx.CodeAuth)
+	n.success(n.invoke("--account", "work", "auth", "logout"))
+}
+
 // A name whose old item may still exist must not become "new" again by any
 // route.
 func TestOldEntryMarkIsNeverRestored(t *testing.T) {

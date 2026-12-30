@@ -30,13 +30,13 @@ func TestOldEntryUnaccountedIgnoresCase(t *testing.T) {
 			if !tc.want {
 				return
 			}
-			// It is said once: after the logout that reported it, a fresh
-			// invocation stays quiet about the same spelling.
+			// An earlier report must not silence it: the other spelling may
+			// have been registered since.
 			if err := registry.RemoveKeepingOldEntry(tc.logout); err != nil {
 				t.Fatal(err)
 			}
-			if (&Registry{path: path}).OldEntryUnaccounted(tc.logout) {
-				t.Fatalf("OldEntryUnaccounted(%q) reported twice", tc.logout)
+			if !(&Registry{path: path}).OldEntryUnaccounted(tc.logout) {
+				t.Fatalf("OldEntryUnaccounted(%q) silenced by an earlier report", tc.logout)
 			}
 		})
 	}

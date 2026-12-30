@@ -54,6 +54,14 @@ func OldEntryAfterLogout(goos, account string) error {
 		WithHint("%s; then revoke that token in Trello and use a new one", oldEntryRemoval(goos, account))
 }
 
+// OldEntryUnderOtherSpelling is OldEntryAfterLogout for a name that was not
+// registered while a spelling differing only in case is. It repeats until that
+// account is logged out.
+func OldEntryUnderOtherSpelling(goos, account, other string) error {
+	return errx.Auth("KEYRING_OLD_ENTRY_REMAINS", "the current entry of account %q was removed, but an older trello-cli may have stored one under %q, which differs only in case; this is reported until %q is logged out", account, other, other).
+		WithHint("run 'trello-cli auth logout --account %s', then %s; then revoke that token in Trello and use a new one", other, oldEntryRemoval(goos, other))
+}
+
 // OversizedNameAfterLogout reports the logout of a registered name longer than
 // the store can address: the name is forgotten, and nothing in the store was
 // touched.
