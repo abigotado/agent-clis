@@ -8,6 +8,7 @@ updates:
     directories:
       - "/confluence-cli"
       - "/core"
+      - "/trello-cli"
       - "/youtrack-agent-cli"
     schedule:
       interval: weekly

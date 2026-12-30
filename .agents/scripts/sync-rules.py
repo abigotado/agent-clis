@@ -74,6 +74,32 @@ CLI_RULES = {
             "globs": "confluence-cli/**/*_test.go",
         },
     },
+    "trello-cli": {
+        "architecture": {
+            "description": "trello-cli package boundaries and dependency direction.",
+            "always_apply": False,
+            "globs": "trello-cli/**",
+        },
+        "cli-contract": {
+            "description": "trello-cli JSON envelope, exit codes, and flag naming contract.",
+            "always_apply": False,
+            "globs": (
+                "trello-cli/internal/cli/**/*.go,"
+                "trello-cli/internal/errx/**/*.go,"
+                "trello-cli/internal/output/**/*.go"
+            ),
+        },
+        "secrets": {
+            "description": "trello-cli credential storage, request security, and redaction.",
+            "always_apply": False,
+            "globs": "trello-cli/**",
+        },
+        "testing": {
+            "description": "trello-cli test boundaries and required cases.",
+            "always_apply": False,
+            "globs": "trello-cli/**/*_test.go",
+        },
+    },
     "youtrack-agent-cli": {
         "architecture": {
             "description": "youtrack-agent-cli package boundaries and dependency direction.",

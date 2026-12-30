@@ -9,8 +9,9 @@ contract, and most rules here follow from that.
 [`youtrack-agent-cli/AGENTS.md`](youtrack-agent-cli/AGENTS.md).** It routes that
 CLI's own rules and gates. The same goes for
 [`confluence-cli/AGENTS.md`](confluence-cli/AGENTS.md) before editing under
-`confluence-cli/`, and for [`core/AGENTS.md`](core/AGENTS.md) before editing
-under `core/`, the shared module the CLIs import.
+`confluence-cli/`, for [`trello-cli/AGENTS.md`](trello-cli/AGENTS.md) before
+editing under `trello-cli/`, and for [`core/AGENTS.md`](core/AGENTS.md) before
+editing under `core/`, the shared module the CLIs import.
 
 ## Rule router
 

@@ -25,6 +25,7 @@ jobs:
     outputs:
       youtrack: ${{ steps.select.outputs.youtrack }}
       confluence: ${{ steps.select.outputs.confluence }}
+      trello: ${{ steps.select.outputs.trello }}
       core: ${{ steps.select.outputs.core }}
       tools: ${{ steps.select.outputs.tools }}
       clis: ${{ steps.select.outputs.clis }}
@@ -90,6 +91,7 @@ jobs:
           test -f docs/oauth-errors.md
           cmp LICENSE youtrack-agent-cli/LICENSE
           cmp LICENSE confluence-cli/LICENSE
+          cmp LICENSE trello-cli/LICENSE
 
       # Validate workflow expressions and every shell block. Pinned so an
       # unrelated pull request cannot turn red because a linter changed itself.
@@ -121,6 +123,9 @@ jobs:
 
       - name: confluence-cli release configuration
         run: ruby .github/scripts/verify-confluence-cli-release-config_test.rb
+
+      - name: trello-cli release configuration
+        run: ruby .github/scripts/verify-trello-cli-release-config_test.rb
 
       - name: Generated mirrors must stay untracked
         run: |
@@ -499,7 +504,7 @@ jobs:
   core-compat:
     name: core compat (${{ matrix.cli }}, ${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.core == 'true' || needs.changes.outputs.youtrack == 'true' || needs.changes.outputs.confluence == 'true' || needs.changes.outputs.all == 'true'
+    if: needs.changes.outputs.core == 'true' || needs.changes.outputs.youtrack == 'true' || needs.changes.outputs.confluence == 'true' || needs.changes.outputs.trello == 'true' || needs.changes.outputs.all == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -1073,6 +1078,245 @@ jobs:
   # Root tools are stdlib-only modules that import no CLI and no core, so they
   # are checked against their own go.mod only. The module is tied to macOS at
   # its entry point, which the macOS leg builds and vets for real.
+  trello:
+    name: trello-cli (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.trello == 'true' || needs.changes.outputs.all == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: trello-cli
+    steps:
+      # Runs before the checkout, so trello-cli/ does not exist yet.
+      - name: Configure Git line endings
+        if: runner.os == 'Windows'
+        working-directory: ${{ github.workspace }}
+        run: git config --global core.autocrlf false
+
+      - name: Git Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: trello-cli/go.mod
+          cache: true
+          cache-dependency-path: trello-cli/go.sum
+
+      # setup-go sets GOTOOLCHAIN=local, so a toolchain line it did not honour
+      # would silently test on another Go. Compare with the line itself.
+      - name: Go toolchain matches go.mod
+        run: |
+          set -euo pipefail
+          want="$(sed -n 's/^toolchain //p' go.mod)"
+          test -n "${want}"
+          go version
+          go version | grep -Fq " ${want} "
+
+      - name: gofmt
+        run: |
+          UNFORMATTED=$(git ls-files -z -- '*.go' | xargs -0 gofmt -l)
+          if [ -n "$UNFORMATTED" ]; then
+            echo "::error::These files are not gofmt-clean:"
+            echo "$UNFORMATTED"
+            exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: Verify module checksums
+        run: go mod verify
+
+      - name: Vulnerability scan
+        if: runner.os == 'Linux'
+        env:
+          GOTOOLCHAIN: auto
+        run: |
+          set -euo pipefail
+          go install golang.org/x/vuln/cmd/govulncheck@v1.7.0
+          govulncheck ./...
+
+      - name: go build
+        run: go build ./...
+
+      # The ordinary macOS build must select the cgo/Security.framework store,
+      # while disabling cgo must still leave a usable environment-only binary.
+      # Building both catches a missing SDK link or build-tag gap before the
+      # release runner reaches the same code paths.
+      - name: Darwin credential backend build modes
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          CGO_ENABLED=1 go build -o "${RUNNER_TEMP}/trello-cli-native" ./cmd/trello-cli
+          CGO_ENABLED=1 go list -f '{{join .CgoFiles "\n"}}' ./internal/auth \
+            | grep -Fxq 'keychain_darwin.go'
+          otool -L "${RUNNER_TEMP}/trello-cli-native" | grep -Fq '/Security.framework/'
+          if grep -aFq '/usr/bin/security' "${RUNNER_TEMP}/trello-cli-native"; then
+            echo "::error::native Darwin binary contains the forbidden security subprocess path"
+            exit 1
+          fi
+          CGO_ENABLED=0 go build -o "${RUNNER_TEMP}/trello-cli-env-only" ./cmd/trello-cli
+          CGO_ENABLED=0 go list -f '{{join .GoFiles "\n"}}' ./internal/auth \
+            | grep -Fxq 'keychain_darwin_nocgo.go'
+
+      # The CGO-disabled Darwin binary is intentionally environment-only. Run
+      # the whole suite in that mode so no package can accidentally retain a
+      # compile-time dependency on Security.framework or a stored credential.
+      - name: Darwin environment-only tests
+        if: runner.os == 'macOS'
+        env:
+          CGO_ENABLED: 0
+        run: go test ./...
+
+      # This is the only test allowed to exercise Security.framework against a
+      # keychain. It never opens the user's default keychain: helper A creates
+      # isolated search Keychain A and add-target Keychain B at exact temporary
+      # paths. The separately linked helper B explicitly unlocks both before it
+      # verifies cross-binary access, already-compatible idempotent migration,
+      # and update-first behavior. Creator-only ACL mutation may prompt and is
+      # intentionally outside this headless check. The default keychain and
+      # search list never move.
+      - name: Cross-binary disposable Keychain
+        if: runner.os == 'macOS'
+        timeout-minutes: 5
+        env:
+          CGO_ENABLED: 1
+        run: |
+          set -euo pipefail
+          integration_dir=$(mktemp -d "${RUNNER_TEMP}/trello-cli-keychain.XXXXXX")
+          keychain_path="${integration_dir}/integration.keychain-db"
+          add_keychain_path="${keychain_path}.add-target"
+          helper_a="${integration_dir}/helper-a"
+          helper_b="${integration_dir}/helper-b"
+          stdout_capture="${integration_dir}/stdout"
+          stderr_capture="${integration_dir}/stderr"
+
+          cleanup() {
+            original_status=$?
+            trap - EXIT INT TERM
+            set +e
+            cleanup_failed=0
+            if [ -x "${helper_b}" ]; then
+              if ! run_silent "helper B cleanup" "${helper_b}" delete "${keychain_path}"; then
+                cleanup_failed=1
+                echo "::error::disposable Keychain cleanup failed"
+              fi
+            fi
+            # The path is inside the directory created above and can contain
+            # only this test's synthetic keychain and capture files. Removing
+            # it is the final cleanup rail if SecKeychainDelete failed.
+            rm -f -- "${keychain_path}" "${add_keychain_path}" "${helper_a}" "${helper_b}" \
+              "${stdout_capture}" "${stderr_capture}"
+            if ! rmdir -- "${integration_dir}"; then
+              cleanup_failed=1
+              echo "::error::disposable Keychain directory cleanup failed"
+            fi
+            if [ "${original_status}" -ne 0 ]; then
+              exit "${original_status}"
+            fi
+            exit "${cleanup_failed}"
+          }
+          trap cleanup EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+
+          run_silent() {
+            label=$1
+            shift
+            : > "${stdout_capture}"
+            : > "${stderr_capture}"
+            echo "::notice::${label} started"
+            if ! python3 - "${stdout_capture}" "${stderr_capture}" "$@" <<'PY'
+          import subprocess
+          import sys
+
+          stdout_path, stderr_path, *command = sys.argv[1:]
+          try:
+              with open(stdout_path, "wb") as stdout, open(stderr_path, "wb") as stderr:
+                  completed = subprocess.run(command, stdout=stdout, stderr=stderr, timeout=45, check=False)
+          except subprocess.TimeoutExpired:
+              raise SystemExit(124)
+          raise SystemExit(completed.returncode)
+          PY
+            then
+              echo "::error::${label} failed"
+              return 1
+            fi
+            if [ -s "${stdout_capture}" ] || [ -s "${stderr_capture}" ]; then
+              echo "::error::${label} emitted unexpected output"
+              return 1
+            fi
+            echo "::notice::${label} completed"
+          }
+
+          go build -tags keychainintegration -ldflags '-X main.helperIdentity=A' \
+            -o "${helper_a}" ./internal/auth/keychainintegration/cmd/keychain-helper
+          go build -tags keychainintegration -ldflags '-X main.helperIdentity=B' \
+            -o "${helper_b}" ./internal/auth/keychainintegration/cmd/keychain-helper
+          if cmp -s "${helper_a}" "${helper_b}"; then
+            echo "::error::cross-binary helpers are not distinct"
+            exit 1
+          fi
+          run_silent "helper A create" "${helper_a}" create "${keychain_path}"
+          run_silent "helper B verify" "${helper_b}" verify "${keychain_path}"
+          run_silent "helper B delete" "${helper_b}" delete "${keychain_path}"
+
+      # -race is required on Linux and macOS: the client paces and retries from
+      # shared state, and a data race there would surface as a wrong rate-limit
+      # decision rather than a crash. Windows runs the native suite uncached.
+      - name: go test (race)
+        if: runner.os != 'Windows'
+        run: go test -race ./...
+
+      - name: go test (Windows)
+        if: runner.os == 'Windows'
+        run: go test -count=1 ./...
+
+      # The version comes from an ldflags injection and the commit from VCS
+      # stamping; running the built binary catches either one going missing.
+      - name: Binary reports the injected version and its commit
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          go build -trimpath \
+            -ldflags "-X github.com/abigotado/agent-clis/trello-cli/internal/cli.releaseVersion=v0.0.0-ci" \
+            -o "${RUNNER_TEMP}/trello-cli-provenance" ./cmd/trello-cli
+          response=$("${RUNNER_TEMP}/trello-cli-provenance" version -o json)
+          got=$(jq -r '.data.version' <<<"${response}")
+          if [ "${got}" != "v0.0.0-ci" ]; then
+            echo "::error::binary reports version '${got}', expected 'v0.0.0-ci'"
+            exit 1
+          fi
+          commit=$(jq -r '.data.commit' <<<"${response}")
+          expected_commit=$(git rev-parse HEAD)
+          commit_time=$(jq -r '.data.commitTime' <<<"${response}")
+          if [ "${commit}" != "${expected_commit}" ] || [ -z "${commit_time}" ]; then
+            echo "::error::binary does not report its source commit provenance"
+            exit 1
+          fi
+
+      # The generated contract is what agents read. If regenerating changes it,
+      # the committed copy no longer matches internal/errx.
+      - name: Generated contract is current
+        run: |
+          go generate ./...
+          DIRTY=$(git status --porcelain)
+          if [ -n "$DIRTY" ]; then
+            echo "::error::go generate changed tracked files; commit the result:"
+            echo "$DIRTY"
+            git diff
+            exit 1
+          fi
+
   tools:
     name: tools/sign-release (${{ matrix.os }})
     needs: changes
@@ -1147,7 +1391,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, repo, core-compat, core-unit, core-linux, core-macos, core-windows, confluence, confluence-windows, tools, youtrack, youtrack-windows]
+    needs: [changes, repo, core-compat, core-unit, core-linux, core-macos, core-windows, confluence, confluence-windows, tools, trello, youtrack, youtrack-windows]
     runs-on: ubuntu-latest
     steps:
       - name: Verify every job
@@ -1155,25 +1399,26 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           YOUTRACK_SELECTED: ${{ needs.changes.outputs.youtrack }}
           CONFLUENCE_SELECTED: ${{ needs.changes.outputs.confluence }}
+          TRELLO_SELECTED: ${{ needs.changes.outputs.trello }}
           CORE_SELECTED: ${{ needs.changes.outputs.core }}
           TOOLS_SELECTED: ${{ needs.changes.outputs.tools }}
           CLIS: ${{ needs.changes.outputs.clis }}
           ALL_SELECTED: ${{ needs.changes.outputs.all }}
         run: |
           set -euo pipefail
-          for selection in "${YOUTRACK_SELECTED}" "${CONFLUENCE_SELECTED}" "${CORE_SELECTED}" "${TOOLS_SELECTED}" "${ALL_SELECTED}"; do
+          for selection in "${YOUTRACK_SELECTED}" "${CONFLUENCE_SELECTED}" "${TRELLO_SELECTED}" "${CORE_SELECTED}" "${TOOLS_SELECTED}" "${ALL_SELECTED}"; do
             case "${selection}" in
               true | false) ;;
               *)
-                echo "::error::malformed or empty selection: youtrack=${YOUTRACK_SELECTED} confluence=${CONFLUENCE_SELECTED} core=${CORE_SELECTED} tools=${TOOLS_SELECTED} all=${ALL_SELECTED}"
+                echo "::error::malformed or empty selection: youtrack=${YOUTRACK_SELECTED} confluence=${CONFLUENCE_SELECTED} trello=${TRELLO_SELECTED} core=${CORE_SELECTED} tools=${TOOLS_SELECTED} all=${ALL_SELECTED}"
                 exit 1
                 ;;
             esac
           done
           # Every push and pull request selects at least one module; all flags
           # false means the selection step produced nothing.
-          if [ "${YOUTRACK_SELECTED}" = false ] && [ "${CONFLUENCE_SELECTED}" = false ] && [ "${CORE_SELECTED}" = false ] && [ "${TOOLS_SELECTED}" = false ] && [ "${ALL_SELECTED}" = false ]; then
-            echo "::error::no module selected: youtrack=${YOUTRACK_SELECTED} confluence=${CONFLUENCE_SELECTED} core=${CORE_SELECTED} tools=${TOOLS_SELECTED} all=${ALL_SELECTED}"
+          if [ "${YOUTRACK_SELECTED}" = false ] && [ "${CONFLUENCE_SELECTED}" = false ] && [ "${TRELLO_SELECTED}" = false ] && [ "${CORE_SELECTED}" = false ] && [ "${TOOLS_SELECTED}" = false ] && [ "${ALL_SELECTED}" = false ]; then
+            echo "::error::no module selected: youtrack=${YOUTRACK_SELECTED} confluence=${CONFLUENCE_SELECTED} trello=${TRELLO_SELECTED} core=${CORE_SELECTED} tools=${TOOLS_SELECTED} all=${ALL_SELECTED}"
             exit 1
           fi
           if ! jq -e 'type == "array" and length > 0 and all(.[]; type == "string")' <<<"${CLIS}" >/dev/null; then
@@ -1182,8 +1427,8 @@ jobs:
           fi
           # The context must list exactly the jobs in needs above; a missing
           # job would otherwise drop out of the check below.
-          if ! jq -e 'type == "object" and (keys == ["changes", "confluence", "confluence-windows", "core-compat", "core-linux", "core-macos", "core-unit", "core-windows", "repo", "tools", "youtrack", "youtrack-windows"])' <<<"${NEEDS}" >/dev/null; then
-            echo "::error::needs context does not list exactly changes, confluence, confluence-windows, core-compat, core-linux, core-macos, core-unit, core-windows, repo, tools, youtrack, youtrack-windows"
+          if ! jq -e 'type == "object" and (keys == ["changes", "confluence", "confluence-windows", "core-compat", "core-linux", "core-macos", "core-unit", "core-windows", "repo", "tools", "trello", "youtrack", "youtrack-windows"])' <<<"${NEEDS}" >/dev/null; then
+            echo "::error::needs context does not list exactly changes, confluence, confluence-windows, core-compat, core-linux, core-macos, core-unit, core-windows, repo, tools, trello, youtrack, youtrack-windows"
             exit 1
           fi
           # changes, repo and core-unit always run and must succeed. A selected
@@ -1199,6 +1444,10 @@ jobs:
           if [ "${CONFLUENCE_SELECTED}" = true ] || [ "${ALL_SELECTED}" = true ]; then
             confluence_expected=success
           fi
+          trello_expected=skipped
+          if [ "${TRELLO_SELECTED}" = true ] || [ "${ALL_SELECTED}" = true ]; then
+            trello_expected=success
+          fi
           tools_expected=skipped
           if [ "${TOOLS_SELECTED}" = true ] || [ "${ALL_SELECTED}" = true ]; then
             tools_expected=success
@@ -1209,15 +1458,16 @@ jobs:
           fi
           # core-compat runs when core or a CLI changed.
           compat_expected=skipped
-          if [ "${CORE_SELECTED}" = true ] || [ "${YOUTRACK_SELECTED}" = true ] || [ "${CONFLUENCE_SELECTED}" = true ] || [ "${ALL_SELECTED}" = true ]; then
+          if [ "${CORE_SELECTED}" = true ] || [ "${YOUTRACK_SELECTED}" = true ] || [ "${CONFLUENCE_SELECTED}" = true ] || [ "${TRELLO_SELECTED}" = true ] || [ "${ALL_SELECTED}" = true ]; then
             compat_expected=success
           fi
-          failures="$(jq -r --arg youtrack "${youtrack_expected}" --arg confluence "${confluence_expected}" --arg core "${core_expected}" --arg compat "${compat_expected}" --arg tools "${tools_expected}" '
+          failures="$(jq -r --arg youtrack "${youtrack_expected}" --arg confluence "${confluence_expected}" --arg core "${core_expected}" --arg compat "${compat_expected}" --arg tools "${tools_expected}" --arg trello "${trello_expected}" '
             to_entries[]
             | .key as $job
             | .value.result as $result
             | (if $job == "core-compat" then $compat
                elif $job == "tools" then $tools
+               elif $job == "trello" then $trello
                elif $job == "youtrack" or $job == "youtrack-windows" then $youtrack
                elif $job == "confluence" or $job == "confluence-windows" then $confluence
                elif $job == "core-linux" or $job == "core-macos" or $job == "core-windows" then $core

@@ -12,6 +12,9 @@
 /confluence-cli/confluence-cli
 /confluence-cli/dist/
 /confluence-cli/bin/
+/trello-cli/trello-cli
+/trello-cli/dist/
+/trello-cli/bin/
 /bin/
 /dist/
 *.test

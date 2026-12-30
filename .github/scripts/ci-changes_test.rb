@@ -7,16 +7,18 @@ require "tmpdir"
 
 class CiChangesTest < Minitest::Test
   SCRIPT = File.join(__dir__, "ci-changes.sh")
-  CLIS = '["confluence-cli","youtrack-agent-cli"]'.freeze
-  OUTPUT_KEYS = %w[youtrack confluence core tools clis all].freeze
-  ALL = { "youtrack" => "false", "confluence" => "false", "core" => "false", "tools" => "false", "clis" => CLIS, "all" => "true" }.freeze
-  YOUTRACK_ONLY = { "youtrack" => "true", "confluence" => "false", "core" => "false", "tools" => "false", "clis" => CLIS, "all" => "false" }.freeze
-  CONFLUENCE_ONLY = { "youtrack" => "false", "confluence" => "true", "core" => "false", "tools" => "false", "clis" => CLIS, "all" => "false" }.freeze
-  YOUTRACK_AND_CONFLUENCE = { "youtrack" => "true", "confluence" => "true", "core" => "false", "tools" => "false", "clis" => CLIS, "all" => "false" }.freeze
-  CORE_ONLY = { "youtrack" => "false", "confluence" => "false", "core" => "true", "tools" => "false", "clis" => CLIS, "all" => "false" }.freeze
-  CORE_AND_YOUTRACK = { "youtrack" => "true", "confluence" => "false", "core" => "true", "tools" => "false", "clis" => CLIS, "all" => "false" }.freeze
-  TOOLS_ONLY = { "youtrack" => "false", "confluence" => "false", "core" => "false", "tools" => "true", "clis" => CLIS, "all" => "false" }.freeze
-  TOOLS_AND_YOUTRACK = { "youtrack" => "true", "confluence" => "false", "core" => "false", "tools" => "true", "clis" => CLIS, "all" => "false" }.freeze
+  CLIS = '["confluence-cli","trello-cli","youtrack-agent-cli"]'.freeze
+  OUTPUT_KEYS = %w[youtrack confluence trello core tools clis all].freeze
+  ALL = { "youtrack" => "false", "confluence" => "false", "trello" => "false", "core" => "false", "tools" => "false", "clis" => CLIS, "all" => "true" }.freeze
+  YOUTRACK_ONLY = { "youtrack" => "true", "confluence" => "false", "trello" => "false", "core" => "false", "tools" => "false", "clis" => CLIS, "all" => "false" }.freeze
+  CONFLUENCE_ONLY = { "youtrack" => "false", "confluence" => "true", "trello" => "false", "core" => "false", "tools" => "false", "clis" => CLIS, "all" => "false" }.freeze
+  YOUTRACK_AND_CONFLUENCE = { "youtrack" => "true", "confluence" => "true", "trello" => "false", "core" => "false", "tools" => "false", "clis" => CLIS, "all" => "false" }.freeze
+  TRELLO_ONLY = { "youtrack" => "false", "confluence" => "false", "trello" => "true", "core" => "false", "tools" => "false", "clis" => CLIS, "all" => "false" }.freeze
+  YOUTRACK_AND_TRELLO = { "youtrack" => "true", "confluence" => "false", "trello" => "true", "core" => "false", "tools" => "false", "clis" => CLIS, "all" => "false" }.freeze
+  CORE_ONLY = { "youtrack" => "false", "confluence" => "false", "trello" => "false", "core" => "true", "tools" => "false", "clis" => CLIS, "all" => "false" }.freeze
+  CORE_AND_YOUTRACK = { "youtrack" => "true", "confluence" => "false", "trello" => "false", "core" => "true", "tools" => "false", "clis" => CLIS, "all" => "false" }.freeze
+  TOOLS_ONLY = { "youtrack" => "false", "confluence" => "false", "trello" => "false", "core" => "false", "tools" => "true", "clis" => CLIS, "all" => "false" }.freeze
+  TOOLS_AND_YOUTRACK = { "youtrack" => "true", "confluence" => "false", "trello" => "false", "core" => "false", "tools" => "true", "clis" => CLIS, "all" => "false" }.freeze
 
   def git(repo, *args)
     stdout, stderr, status = Open3.capture3("git", "-C", repo, *args)
@@ -42,6 +44,7 @@ class CiChangesTest < Minitest::Test
       write(repo, "confluence-cli/go.mod", "module example\n")
       write(repo, "core/go.mod", "module example\n")
       write(repo, "tools/sign-release/go.mod", "module example\n")
+      write(repo, "trello-cli/go.mod", "module example\n")
       write(repo, "youtrack-agent-cli/go.mod", "module example\n")
       write(repo, "top.txt")
       git(repo, "add", "-A")
@@ -108,6 +111,38 @@ class CiChangesTest < Minitest::Test
     assert_equal ALL, pairs
   end
 
+  def test_only_trello_paths_select_only_trello
+    success, pairs, stderr = select { |repo| write(repo, "trello-cli/internal/a.go") }
+    assert success, stderr
+    assert_equal TRELLO_ONLY, pairs
+  end
+
+  def test_trello_and_youtrack_paths_select_both_without_everything
+    success, pairs, stderr = select do |repo|
+      write(repo, "trello-cli/internal/a.go")
+      write(repo, "youtrack-agent-cli/internal/a.go")
+    end
+    assert success, stderr
+    assert_equal YOUTRACK_AND_TRELLO, pairs
+  end
+
+  # The shared path sorts after trello-cli/, so the flag is already set when
+  # everything is selected and has to be reset.
+  def test_a_trello_path_followed_by_a_shared_path_selects_everything
+    success, pairs, stderr = select do |repo|
+      write(repo, "trello-cli/internal/a.go")
+      write(repo, "unknown/x")
+    end
+    assert success, stderr
+    assert_equal ALL, pairs
+  end
+
+  def test_a_rename_into_the_trello_directory_selects_everything
+    success, pairs, stderr = select { |repo| git(repo, "mv", "top.txt", "trello-cli/top.txt") }
+    assert success, stderr
+    assert_equal ALL, pairs
+  end
+
   def test_only_core_paths_select_only_core
     success, pairs, stderr = select { |repo| write(repo, "core/secretstore/a.go") }
     assert success, stderr
@@ -165,7 +200,7 @@ class CiChangesTest < Minitest::Test
     assert_equal ALL, pairs
   end
 
-  def test_output_is_written_once_with_exactly_five_keys
+  def test_output_is_written_once_with_every_key_in_order
     Dir.mktmpdir("ci-changes-keys") do |dir|
       repo = File.join(dir, "repo")
       FileUtils.mkdir_p(repo)
@@ -175,6 +210,7 @@ class CiChangesTest < Minitest::Test
       write(repo, "confluence-cli/go.mod", "module example\n")
       write(repo, "core/go.mod", "module example\n")
       write(repo, "tools/sign-release/go.mod", "module example\n")
+      write(repo, "trello-cli/go.mod", "module example\n")
       write(repo, "youtrack-agent-cli/go.mod", "module example\n")
       git(repo, "add", "-A")
       git(repo, "commit", "-q", "-m", "base")
