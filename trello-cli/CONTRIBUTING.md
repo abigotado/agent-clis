@@ -18,7 +18,7 @@ discover after the code is written.
 `trello-cli` is a module in the
 [`agent-clis`](https://github.com/abigotado/agent-clis) monorepo. `go.mod` is
 the source of truth for the Go version: it declares the language version
-(1.24.1) and the `toolchain` that CI builds with.
+(1.26.0) and the `toolchain` that CI builds with.
 
 ```bash
 git clone https://github.com/abigotado/agent-clis.git
@@ -31,10 +31,10 @@ go build ./...
 
 `go.work` is not committed, so build and test this module with `GOWORK=off`.
 
-On macOS, a normal source build uses cgo and the macOS SDK so the credential
-backend can call Security.framework directly. `CGO_ENABLED=0` still compiles a
+Stored credentials go through `core/secretstore` on every platform. On macOS a
+normal source build uses cgo and the macOS SDK; `CGO_ENABLED=0` still compiles a
 Darwin binary, but that binary is environment-only and cannot use stored
-credentials. Linux and Windows retain their `go-keyring` platform backends.
+credentials.
 
 `.githooks/install`, run from the repository root, points `core.hooksPath` at
 the root `.githooks/`, so the pre-push hook gates every module and the agent
@@ -160,16 +160,9 @@ real OS keychain, or your home directory will not be merged. In particular,
 ordinary macOS tests must not exercise Security.framework against the
 developer's keychain.
 
-The one native exception is the build-tagged cross-binary Keychain integration
-check in CI. The helper at
-`internal/auth/keychainintegration/cmd/keychain-helper` exists only under the
-`keychainintegration` build tag. It uses a synthetic marker with two newly
-created disposable Keychains: A is the explicit `kSecMatchSearchList` target
-containing the existing item, while B is the explicit `kSecUseKeychain` add
-target. The second test binary unlocks both. The check never changes the
-default keychain or the user's search list, never prints the marker, and cleans
-up both Keychains on every exit path. Keep those properties if the helper
-changes.
+Store tests run against the in-memory fake in
+`core/secretstore/secretstoretest`. The real Keychain, Credential Manager and
+Secret Service backends are covered by `core`'s own integration tests.
 
 Do not weaken an assertion to make a failing test pass. Report the failure.
 
@@ -219,7 +212,7 @@ The root workflow `.github/workflows/ci.yaml` runs these jobs:
 
 | Job | Enforces |
 | --- | --- |
-| `trello` | on Linux, macOS, and Windows: the toolchain matches `go.mod`, `gofmt`, `go vet`, `go mod verify`, `go build`, tests (`-race` on Linux/macOS, `-count=1` on Windows), and that `go generate` produces no diff; `govulncheck` and the release version check on Linux; the credential backend build modes, CGO-disabled tests, and the disposable-keychain check on macOS |
+| `trello` | on Linux, macOS, and Windows: the toolchain matches `go.mod`, `gofmt`, `go vet`, `go mod verify`, `go build`, tests (`-race` on Linux/macOS, `-count=1` on Windows), and that `go generate` produces no diff; `govulncheck` and the release version check on Linux; the credential backend build modes and CGO-disabled tests on macOS |
 | `repo` | repository-wide checks, including workflow linting, the agent harness, and the release-config test |
 
 The required check is `ci-ok`, which fails if any job it needs fails. If you

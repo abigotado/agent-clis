@@ -110,9 +110,9 @@ Remove one account's stored credentials
 
 No flags of its own.
 
-### `trello-cli auth migrate-keychain`  **W**
+### `trello-cli auth migrate-keychain`
 
-Make an existing macOS Keychain entry usable across CLI rebuilds
+Retired: log in again instead
 
 No flags of its own.
 

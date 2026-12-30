@@ -1148,25 +1148,31 @@ jobs:
       - name: go build
         run: go build ./...
 
-      # The ordinary macOS build must select the cgo/Security.framework store,
-      # while disabling cgo must still leave a usable environment-only binary.
-      # Building both catches a missing SDK link or build-tag gap before the
-      # release runner reaches the same code paths.
+      # The macOS build must reach the Security.framework backend in core, while a
+      # build without cgo must still leave a usable environment-only binary.
       - name: Darwin credential backend build modes
         if: runner.os == 'macOS'
         run: |
           set -euo pipefail
           CGO_ENABLED=1 go build -o "${RUNNER_TEMP}/trello-cli-native" ./cmd/trello-cli
-          CGO_ENABLED=1 go list -f '{{join .CgoFiles "\n"}}' ./internal/auth \
-            | grep -Fxq 'keychain_darwin.go'
-          otool -L "${RUNNER_TEMP}/trello-cli-native" | grep -Fq '/Security.framework/'
+          # Each list is captured first: inside an `if` pipeline a failed go list
+          # would pass unnoticed.
+          cgo_files="$(CGO_ENABLED=1 go list -f '{{join .CgoFiles "\n"}}' ./internal/auth)"
+          if [ -n "${cgo_files}" ]; then
+            echo "::error::internal/auth must hold no cgo files; native code belongs in core"
+            exit 1
+          fi
+          core_cgo_files="$(CGO_ENABLED=1 go list -f '{{join .CgoFiles "\n"}}' github.com/abigotado/agent-clis/core/secretstore)"
+          grep -Fxq 'keychain_darwin.go' <<<"${core_cgo_files}"
+          linked="$(otool -L "${RUNNER_TEMP}/trello-cli-native")"
+          grep -Fq '/Security.framework/' <<<"${linked}"
           if grep -aFq '/usr/bin/security' "${RUNNER_TEMP}/trello-cli-native"; then
             echo "::error::native Darwin binary contains the forbidden security subprocess path"
             exit 1
           fi
           CGO_ENABLED=0 go build -o "${RUNNER_TEMP}/trello-cli-env-only" ./cmd/trello-cli
-          CGO_ENABLED=0 go list -f '{{join .GoFiles "\n"}}' ./internal/auth \
-            | grep -Fxq 'keychain_darwin_nocgo.go'
+          core_files="$(CGO_ENABLED=0 go list -f '{{join .GoFiles "\n"}}' github.com/abigotado/agent-clis/core/secretstore)"
+          grep -Fxq 'open_darwin_nocgo.go' <<<"${core_files}"
 
       # The CGO-disabled Darwin binary is intentionally environment-only. Run
       # the whole suite in that mode so no package can accidentally retain a
@@ -1176,99 +1182,6 @@ jobs:
         env:
           CGO_ENABLED: 0
         run: go test ./...
-
-      # This is the only test allowed to exercise Security.framework against a
-      # keychain. It never opens the user's default keychain: helper A creates
-      # isolated search Keychain A and add-target Keychain B at exact temporary
-      # paths. The separately linked helper B explicitly unlocks both before it
-      # verifies cross-binary access, already-compatible idempotent migration,
-      # and update-first behavior. Creator-only ACL mutation may prompt and is
-      # intentionally outside this headless check. The default keychain and
-      # search list never move.
-      - name: Cross-binary disposable Keychain
-        if: runner.os == 'macOS'
-        timeout-minutes: 5
-        env:
-          CGO_ENABLED: 1
-        run: |
-          set -euo pipefail
-          integration_dir=$(mktemp -d "${RUNNER_TEMP}/trello-cli-keychain.XXXXXX")
-          keychain_path="${integration_dir}/integration.keychain-db"
-          add_keychain_path="${keychain_path}.add-target"
-          helper_a="${integration_dir}/helper-a"
-          helper_b="${integration_dir}/helper-b"
-          stdout_capture="${integration_dir}/stdout"
-          stderr_capture="${integration_dir}/stderr"
-
-          cleanup() {
-            original_status=$?
-            trap - EXIT INT TERM
-            set +e
-            cleanup_failed=0
-            if [ -x "${helper_b}" ]; then
-              if ! run_silent "helper B cleanup" "${helper_b}" delete "${keychain_path}"; then
-                cleanup_failed=1
-                echo "::error::disposable Keychain cleanup failed"
-              fi
-            fi
-            # The path is inside the directory created above and can contain
-            # only this test's synthetic keychain and capture files. Removing
-            # it is the final cleanup rail if SecKeychainDelete failed.
-            rm -f -- "${keychain_path}" "${add_keychain_path}" "${helper_a}" "${helper_b}" \
-              "${stdout_capture}" "${stderr_capture}"
-            if ! rmdir -- "${integration_dir}"; then
-              cleanup_failed=1
-              echo "::error::disposable Keychain directory cleanup failed"
-            fi
-            if [ "${original_status}" -ne 0 ]; then
-              exit "${original_status}"
-            fi
-            exit "${cleanup_failed}"
-          }
-          trap cleanup EXIT
-          trap 'exit 130' INT
-          trap 'exit 143' TERM
-
-          run_silent() {
-            label=$1
-            shift
-            : > "${stdout_capture}"
-            : > "${stderr_capture}"
-            echo "::notice::${label} started"
-            if ! python3 - "${stdout_capture}" "${stderr_capture}" "$@" <<'PY'
-          import subprocess
-          import sys
-
-          stdout_path, stderr_path, *command = sys.argv[1:]
-          try:
-              with open(stdout_path, "wb") as stdout, open(stderr_path, "wb") as stderr:
-                  completed = subprocess.run(command, stdout=stdout, stderr=stderr, timeout=45, check=False)
-          except subprocess.TimeoutExpired:
-              raise SystemExit(124)
-          raise SystemExit(completed.returncode)
-          PY
-            then
-              echo "::error::${label} failed"
-              return 1
-            fi
-            if [ -s "${stdout_capture}" ] || [ -s "${stderr_capture}" ]; then
-              echo "::error::${label} emitted unexpected output"
-              return 1
-            fi
-            echo "::notice::${label} completed"
-          }
-
-          go build -tags keychainintegration -ldflags '-X main.helperIdentity=A' \
-            -o "${helper_a}" ./internal/auth/keychainintegration/cmd/keychain-helper
-          go build -tags keychainintegration -ldflags '-X main.helperIdentity=B' \
-            -o "${helper_b}" ./internal/auth/keychainintegration/cmd/keychain-helper
-          if cmp -s "${helper_a}" "${helper_b}"; then
-            echo "::error::cross-binary helpers are not distinct"
-            exit 1
-          fi
-          run_silent "helper A create" "${helper_a}" create "${keychain_path}"
-          run_silent "helper B verify" "${helper_b}" verify "${keychain_path}"
-          run_silent "helper B delete" "${helper_b}" delete "${keychain_path}"
 
       # -race is required on Linux and macOS: the client paces and retries from
       # shared state, and a data race there would surface as a wrong rate-limit

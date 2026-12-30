@@ -22,11 +22,9 @@ Test at boundaries, not internals.
 
 - **HTTP**: `net/http/httptest`. Never call the real Trello API from a test.
   Point the client's base URL at the test server via `internal/config`.
-- **Keychain**: inject a fake `auth.Store` (or the narrow credential-store
-  interface owned by the caller). Ordinary tests never touch the real OS
-  keychain. Darwin unit tests exercise pure wire-format, status, size, and
-  upsert helpers; native CI compile/link checks cover the C bridge and type
-  guard without reading credentials from the developer's keychain.
+- **Secret store**: inject a fake `auth.Store` in CLI tests, and in
+  `internal/auth` open `core/secretstore/secretstoretest`'s in-memory store
+  through the `OpenFunc` seam. Ordinary tests never touch a real OS store.
 - **Filesystem**: `t.TempDir()`. Never write to the developer's real cache
   directory.
 - **Environment**: `t.Setenv()`. Never mutate `os.Environ` directly.
@@ -34,17 +32,8 @@ Test at boundaries, not internals.
 A test that depends on the developer's home directory, network, or Trello
 account is not a test.
 
-The sole native Keychain integration exception is a build-tagged cross-binary
-CI check. It creates two fresh disposable `SecKeychainRef` values: Keychain A
-is the explicit `kSecMatchSearchList` target containing the existing item, and
-Keychain B is the explicit `kSecUseKeychain` add target. The second binary
-unlocks both and verifies cross-binary access plus idempotent migration of
-already-compatible allow-any ACLs. It deliberately does not create a
-creator-only ACL or exercise a prompt-bearing ACL mutation; pure unit tests
-cover that policy and status translation. It uses a synthetic marker, never the
-default keychain or user search list; emits no marker or credential material;
-and removes every item and both temporary Keychains on success, failure, signal,
-or timeout. No ordinary test may widen this exception.
+The real backends are covered by `core`'s integration tests. This module adds
+none of its own.
 
 ## What must be covered
 

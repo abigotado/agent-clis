@@ -42,19 +42,9 @@ type accountView struct {
 	APIKeySuffix string      `json:"apiKeySuffix,omitempty"`
 	Fingerprint  string      `json:"tokenFingerprint,omitempty"`
 	Default      bool        `json:"default"`
-}
-
-// keychainMigrationView reports only the non-secret access-policy outcome.
-type keychainMigrationView struct {
-	Account        string `json:"account"`
-	KeychainAccess string `json:"keychainAccess"`
-}
-
-func (v keychainMigrationView) Fields() []output.Field {
-	return []output.Field{
-		{Name: "account", Value: v.Account, Raw: v.Account},
-		{Name: "keychainAccess", Value: v.KeychainAccess, Raw: v.KeychainAccess},
-	}
+	// OldEntryRemoval is set by a login that cannot rule out an item stored by
+	// an older version, and says how to remove it.
+	OldEntryRemoval string `json:"oldEntryRemoval,omitempty"`
 }
 
 // Credential is how far a command got in establishing that an account is
@@ -93,6 +83,9 @@ func (s accountView) Fields() []output.Field {
 		{Name: "source", Value: string(s.Source), Raw: string(s.Source)},
 		{Name: "apiKeySuffix", Value: s.APIKeySuffix, Raw: s.APIKeySuffix},
 		{Name: "tokenFingerprint", Value: s.Fingerprint, Raw: s.Fingerprint},
+		// Left out of the default set when empty, yet always selectable: naming
+		// it in --fields must not fail after the credential was written.
+		{Name: "oldEntryRemoval", Value: s.OldEntryRemoval, Raw: s.OldEntryRemoval, OnRequest: s.OldEntryRemoval == ""},
 	}
 }
 

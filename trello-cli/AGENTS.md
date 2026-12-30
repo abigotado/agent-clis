@@ -41,7 +41,7 @@ export GOWORK=off
 gofmt -l $(git ls-files '*.go')
 go vet ./...
 go test -race ./...
-CGO_ENABLED=0 go test ./...      # on macOS: the build without the Keychain backend
+CGO_ENABLED=0 go test ./...      # on macOS: the build without the native store
 go generate ./...                # the result must be committed
 ```
 

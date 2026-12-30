@@ -2,8 +2,11 @@ package auth
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/abigotado/agent-clis/trello-cli/internal/lockfile"
@@ -35,7 +38,28 @@ type registryFile struct {
 	Version  int      `json:"version"`
 	Default  string   `json:"default,omitempty"`
 	Accounts []string `json:"accounts"`
+	// NoOldEntry lists accounts known to have no item from an older trello-cli.
+	// An older binary that rewrites the file drops it, which fails closed and
+	// is correct, since its own login writes such an item.
+	NoOldEntry []string `json:"noOldEntry,omitempty"`
+	// OldEntryForgotten lists names that were removed while an old item could
+	// remain. They are never marked again.
+	OldEntryForgotten []string `json:"oldEntryForgotten,omitempty"`
+	// NamesLost records that a damaged file was replaced, so a name missing from
+	// Accounts is not known to be new and nothing more is marked.
+	NamesLost bool `json:"namesLost,omitempty"`
 }
+
+// diskState says how far the file on disk could be trusted.
+type diskState int
+
+const (
+	diskAbsent diskState = iota
+	diskParsed
+	// diskUnusable is an unreadable, damaged, or other-version file. It proves
+	// nothing about which accounts existed.
+	diskUnusable
+)
 
 // NewRegistry builds a registry under the user config directory.
 //
@@ -88,12 +112,34 @@ func (r *Registry) Has(name string) bool {
 	return false
 }
 
+// NoOldEntry reports whether name is known to have no item from an older
+// trello-cli.
+func (r *Registry) NoOldEntry(name string) bool {
+	if r == nil || r.path == "" {
+		return false
+	}
+	r.load()
+	return slices.Contains(r.data.NoOldEntry, name)
+}
+
 // Add registers an account, and makes it the default when it is the first one.
 func (r *Registry) Add(name string) error {
+	return r.add(name, "")
+}
+
+// AddNoOldEntry registers an account and records that it has no old item. The
+// record is withheld when the file cannot be trusted, or already lists the name
+// without it.
+func (r *Registry) AddNoOldEntry(name string) error {
+	return r.add(name, name)
+}
+
+func (r *Registry) add(name, mark string) error {
 	if r == nil || r.path == "" {
 		return nil
 	}
 	r.load()
+	delete(r.removed, name)
 	if !r.Has(name) {
 		r.data.Accounts = append(r.data.Accounts, name)
 	}
@@ -102,7 +148,20 @@ func (r *Registry) Add(name string) error {
 	if r.data.Default == "" {
 		r.data.Default = name
 	}
-	return r.save()
+	return r.save(mark)
+}
+
+// RemoveKeepingOldEntry removes an account for which an older trello-cli may
+// still have an item, so that a later login cannot mark the name.
+func (r *Registry) RemoveKeepingOldEntry(name string) error {
+	if r == nil || r.path == "" {
+		return nil
+	}
+	r.load()
+	if !slices.Contains(r.data.OldEntryForgotten, name) {
+		r.data.OldEntryForgotten = append(r.data.OldEntryForgotten, name)
+	}
+	return r.Remove(name)
 }
 
 // Remove deregisters an account and clears the default if it pointed there.
@@ -130,7 +189,7 @@ func (r *Registry) Remove(name string) error {
 			r.data.Default = r.data.Accounts[0]
 		}
 	}
-	return r.save()
+	return r.save("")
 }
 
 // SetDefault records which account is used when none is named.
@@ -143,7 +202,7 @@ func (r *Registry) SetDefault(name string) error {
 		return errx.NotFound("account", name, candidateAccounts(r.List()))
 	}
 	r.data.Default = name
-	return r.save()
+	return r.save("")
 }
 
 func candidateAccounts(names []string) []errx.Candidate {
@@ -154,17 +213,24 @@ func candidateAccounts(names []string) []errx.Candidate {
 	return out
 }
 
-// mergeFromDisk folds in any account another invocation added since this one
-// loaded. Removals are this invocation's intent and are not undone.
-func (r *Registry) mergeFromDisk() {
+func (r *Registry) readDisk() (registryFile, diskState) {
 	raw, err := os.ReadFile(r.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return registryFile{}, diskAbsent
+	}
 	if err != nil {
-		return
+		return registryFile{}, diskUnusable
 	}
 	var onDisk registryFile
 	if json.Unmarshal(raw, &onDisk) != nil || onDisk.Version != registryVersion {
-		return
+		return registryFile{}, diskUnusable
 	}
+	return onDisk, diskParsed
+}
+
+// merge folds in any account another invocation added since this one loaded.
+// Removals are this invocation's intent and are not undone.
+func (r *Registry) merge(onDisk registryFile) {
 	known := make(map[string]bool, len(r.data.Accounts))
 	for _, a := range r.data.Accounts {
 		known[a] = true
@@ -179,6 +245,35 @@ func (r *Registry) mergeFromDisk() {
 	if r.data.Default == "" && onDisk.Default != "" && !r.removed[onDisk.Default] {
 		r.data.Default = onDisk.Default
 	}
+	for _, name := range onDisk.OldEntryForgotten {
+		if !slices.Contains(r.data.OldEntryForgotten, name) {
+			r.data.OldEntryForgotten = append(r.data.OldEntryForgotten, name)
+		}
+	}
+	r.data.NamesLost = r.data.NamesLost || onDisk.NamesLost
+}
+
+// oldEntryMarks is the list to write: what the disk says, plus the mark this
+// write asks for, minus removals. The copy loaded earlier is deliberately not
+// consulted, since another invocation may have withdrawn a mark since.
+func (r *Registry) oldEntryMarks(onDisk registryFile, state diskState, mark string) []string {
+	marked := make(map[string]bool, len(onDisk.NoOldEntry)+1)
+	for _, name := range onDisk.NoOldEntry {
+		marked[name] = true
+	}
+	trusted := state != diskUnusable && !r.data.NamesLost
+	if mark != "" && trusted && !slices.Contains(onDisk.Accounts, mark) &&
+		!slices.Contains(r.data.OldEntryForgotten, mark) {
+		marked[mark] = true
+	}
+	var out []string
+	for _, name := range r.data.Accounts {
+		if marked[name] && !r.removed[name] {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (r *Registry) load() {
@@ -187,16 +282,9 @@ func (r *Registry) load() {
 	}
 	r.loaded = true
 	r.data = registryFile{Version: registryVersion}
-
-	raw, err := os.ReadFile(r.path)
-	if err != nil {
-		return
+	if onDisk, state := r.readDisk(); state == diskParsed {
+		r.data = onDisk
 	}
-	var onDisk registryFile
-	if json.Unmarshal(raw, &onDisk) != nil || onDisk.Version != registryVersion {
-		return
-	}
-	r.data = onDisk
 }
 
 // save merges with whatever is on disk, then writes atomically.
@@ -207,7 +295,7 @@ func (r *Registry) load() {
 // survives while the name vanishes, so `auth list` hides it and the sole-account
 // rung silently starts selecting a different workspace. Merging on write is
 // what makes concurrent logins safe.
-func (r *Registry) save() error {
+func (r *Registry) save(mark string) error {
 	dir := filepath.Dir(r.path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return errx.Internal("create %s: %v", dir, err)
@@ -216,7 +304,12 @@ func (r *Registry) save() error {
 	// because the merge is itself a read followed by a write.
 	var writeErr error
 	lockErr := lockfile.With(r.path, func() error {
-		r.mergeFromDisk()
+		onDisk, state := r.readDisk()
+		r.merge(onDisk)
+		if state == diskUnusable {
+			r.data.NamesLost = true
+		}
+		r.data.NoOldEntry = r.oldEntryMarks(onDisk, state, mark)
 		r.data.Version = registryVersion
 		writeErr = r.write(dir)
 		return nil

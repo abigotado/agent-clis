@@ -78,44 +78,22 @@ func (a *App) newAuthCommand() *cobra.Command {
 	return cmd
 }
 
+// newAuthMigrateKeychainCommand keeps the retired command answering, so a
+// caller following an old hint learns what to do instead. It is deliberately not
+// marked as mutating: it changes nothing, so no flag or setting alters the
+// answer, and it never touches the store.
 func (a *App) newAuthMigrateKeychainCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "migrate-keychain",
-		Short: "Make an existing macOS Keychain entry usable across CLI rebuilds",
-		Long: "Make an existing macOS Keychain entry usable across CLI rebuilds.\n\n" +
-			"This changes only the access policy of the exact entry for --account; it\n" +
-			"never reads or rewrites the stored API key or token. For the default\n" +
-			"account, the compatible legacy entry is migrated too when present. macOS\n" +
-			"may request authorization once per affected older item. Re-running this\n" +
-			"command after migration is safe and reports the same compatible state.",
+		Short: "Retired: log in again instead",
+		Long: "Retired. It always fails with KEYCHAIN_MIGRATION_RETIRED and reads\n" +
+			"nothing. To replace an entry stored by an older version or another build,\n" +
+			"run 'auth login' again for that account.",
 		Args: cobra.NoArgs,
-		Annotations: map[string]string{
-			annotationMutates: "true",
-		},
 	}
-	return a.newCommand(cmd, func(ctx context.Context, _ *cobra.Command, _ []string) error {
-		name, err := a.targetAccount()
-		if err != nil {
-			return err
-		}
-		if a.dryRun {
-			return a.plan("auth migrate-keychain", map[string]string{"account": name}, nil)
-		}
-		migrationStore, ok := a.store.(auth.MigrationStore)
-		if !ok {
-			return errx.Auth(
-				"KEYRING_MIGRATION_UNAVAILABLE",
-				"keychain access migration is unavailable for account %q",
-				name,
-			).WithHint("run 'trello-cli auth login --account %s'", name)
-		}
-		if err := migrationStore.MigrateKeychain(ctx, name); err != nil {
-			return err
-		}
-		return a.out.Success(keychainMigrationView{
-			Account:        name,
-			KeychainAccess: "compatible",
-		})
+	return a.newCommand(cmd, func(context.Context, *cobra.Command, []string) error {
+		return errx.Auth("KEYCHAIN_MIGRATION_RETIRED", "auth migrate-keychain is retired and changes nothing").
+			WithHint("run 'trello-cli auth login --account NAME' to store that account's credentials again")
 	})
 }
 
@@ -146,6 +124,8 @@ func (a *App) newAuthLoginCommand() *cobra.Command {
 			"stored as \"default\". TRELLO_API_KEY and TRELLO_TOKEN still take precedence\n" +
 			"over anything stored here, which is the right choice for CI and headless\n" +
 			"agents.\n\n" +
+			"On macOS only the build that stored a credential can read it, so log in\n" +
+			"again after rebuilding or upgrading.\n\n" +
 			"Prefer stdin to the flags. A credential passed as --token is visible in\n" +
 			"the shell history and, while the process runs, to anyone who can read\n" +
 			"'ps' as you. With neither flag given, this reads two lines from stdin:\n" +
@@ -215,10 +195,13 @@ func (a *App) newAuthLoginCommand() *cobra.Command {
 		}
 		// Registered after the credential lands, so a failed write never
 		// leaves a name pointing at nothing.
-		if err := a.registry.Add(name); err != nil {
+		if err := a.registry.AddNoOldEntry(name); err != nil {
 			return err
 		}
 		view.Default = a.registry.Default() == name
+		if a.mayKeepOldEntry(name) {
+			view.OldEntryRemoval = auth.OldEntryNote(a.goos, name)
+		}
 		return a.out.Success(view)
 	})
 }
@@ -262,8 +245,8 @@ func (a *App) newAuthListCommand() *cobra.Command {
 		Long: "List the stored accounts.\n\n" +
 			"Names and the default come from the local registry, so this reads no\n" +
 			"credentials. Pass --check to also verify each account still has a usable\n" +
-			"credential — that reads the keychain once per account. On macOS, those\n" +
-			"queries disable authentication UI rather than opening a prompt.",
+			"credential — that reads the keychain once per account and never opens a\n" +
+			"prompt.",
 		Args: cobra.NoArgs,
 	}
 	cmd.Flags().BoolVar(&check, "check", false, "verify each account's credential (reads the keychain per account)")
@@ -284,12 +267,13 @@ func (a *App) newAuthListCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if creds.Valid() {
-					view.Credential = CredentialPresent
-					view.Source = auth.SourceKeyring
-					view.APIKeySuffix = keySuffix(creds.APIKey)
-					view.Fingerprint = creds.Fingerprint()
+				if !creds.Valid() {
+					return auth.MissingRegistered(a.goos, name)
 				}
+				view.Credential = CredentialPresent
+				view.Source = auth.SourceKeyring
+				view.APIKeySuffix = keySuffix(creds.APIKey)
+				view.Fingerprint = creds.Fingerprint()
 			}
 			views = append(views, view)
 		}
@@ -340,7 +324,10 @@ func (a *App) newAuthRenameCommand() *cobra.Command {
 			"out with another tool to paste it back would put it in your terminal\n" +
 			"scrollback, which is worse than the mistake.\n\n" +
 			"Refuses to overwrite an existing account: log that one out first if you\n" +
-			"really mean to replace it. If <old> was the default, <new> becomes it.",
+			"really mean to replace it. If <old> was the default, <new> becomes it.\n\n" +
+			"On Linux and Windows it also refuses an account that may have an entry\n" +
+			"stored by an older version: log in under the new name, then log out the\n" +
+			"old one.",
 		Args: cobra.ExactArgs(2),
 		Annotations: map[string]string{
 			annotationMutates: "true",
@@ -374,6 +361,11 @@ func (a *App) newAuthRenameCommand() *cobra.Command {
 				Hint:    "run 'trello-cli auth logout --account " + to + "' first if you mean to replace it",
 			}
 		}
+		// Before the dry run, so it cannot promise a rename that would be
+		// refused.
+		if a.mayKeepOldEntry(from) {
+			return auth.OldEntryBlocksRename(from, to)
+		}
 		wasDefault := a.registry.Default() == from
 		if a.dryRun {
 			return a.plan("auth rename", map[string]string{"from": from, "to": to}, nil)
@@ -383,13 +375,16 @@ func (a *App) newAuthRenameCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
+		if !creds.Valid() {
+			return auth.MissingRegistered(a.goos, from)
+		}
 		// Written before the old one is removed. The reverse order would lose
 		// the credential outright if the save failed, and a rename that can
 		// destroy what it was moving is not worth having.
 		if err := a.store.Save(ctx, to, creds); err != nil {
 			return err
 		}
-		if err := a.registry.Add(to); err != nil {
+		if err := a.registry.AddNoOldEntry(to); err != nil {
 			return err
 		}
 		if err := a.store.Delete(ctx, from); err != nil {
@@ -418,7 +413,12 @@ func (a *App) newAuthLogoutCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "logout",
 		Short: "Remove one account's stored credentials",
-		Args:  cobra.NoArgs,
+		Long: "Remove one account's stored credentials.\n\n" +
+			"On Linux and Windows, if an older version may have stored an entry for the\n" +
+			"account, the current entry is removed and the account forgotten, and the\n" +
+			"command then fails with KEYRING_OLD_ENTRY_REMAINS and says how to remove\n" +
+			"the old one by hand.",
+		Args: cobra.NoArgs,
 		Annotations: map[string]string{
 			annotationMutates: "true",
 		},
@@ -431,14 +431,29 @@ func (a *App) newAuthLogoutCommand() *cobra.Command {
 		if a.dryRun {
 			return a.plan("auth logout", map[string]string{"account": name}, nil)
 		}
+		// Asked before the name is forgotten, which clears what answers it.
+		oldEntry := a.registry.Has(name) && a.mayKeepOldEntry(name)
 		if err := a.store.Delete(ctx, name); err != nil {
 			return err
 		}
-		if err := a.registry.Remove(name); err != nil {
+		forget := a.registry.Remove
+		if oldEntry {
+			forget = a.registry.RemoveKeepingOldEntry
+		}
+		if err := forget(name); err != nil {
 			return err
+		}
+		if oldEntry {
+			return auth.OldEntryAfterLogout(a.goos, name)
 		}
 		return a.out.Success(accountView{Account: name, Source: auth.SourceNone})
 	})
+}
+
+// mayKeepOldEntry reports whether an item from an older trello-cli may exist
+// for name on this platform.
+func (a *App) mayKeepOldEntry(name string) bool {
+	return auth.MayKeepOldEntry(a.goos) && !a.registry.NoOldEntry(name)
 }
 
 // readCredentials takes the API key and the token from stdin, in that order,

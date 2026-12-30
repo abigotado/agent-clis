@@ -101,8 +101,10 @@ type App struct {
 	// Injected for tests.
 	lookupEnv func(string) (string, bool)
 	store     auth.Store
-	stdout    *os.File
-	stderr    *os.File
+	// goos selects credential-store behaviour; empty means the running platform.
+	goos   string
+	stdout *os.File
+	stderr *os.File
 	// stdin carries credentials for `auth login`, so that a token never has to
 	// travel through argv where ps can read it.
 	stdin *os.File
@@ -112,7 +114,7 @@ type App struct {
 func NewApp() *App {
 	return &App{
 		lookupEnv: os.LookupEnv,
-		store:     auth.KeyringStore{},
+		store:     auth.NewDefaultStore(),
 		registry:  auth.NewRegistry(),
 		stdout:    os.Stdout,
 		stderr:    os.Stderr,
@@ -274,6 +276,7 @@ func (a *App) resolveCredentials(ctx context.Context) (auth.Resolution, error) {
 		Store:    a.store,
 		Registry: a.registry,
 		Account:  a.account,
+		GOOS:     a.goos,
 	}.Resolve(ctx)
 }
 

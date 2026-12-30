@@ -37,7 +37,7 @@ const (
 	// candidates.
 	CodeAmbiguous Code = 4
 	// CodeAuth signals that credentials need user action. Error.Hint identifies
-	// whether to log in, migrate keychain access, or retry authorization.
+	// the action, which is not always to log in.
 	CodeAuth Code = 5
 	// CodeRetryable signals a rate limit or transport failure.
 	CodeRetryable Code = 6

@@ -41,7 +41,7 @@ cd trello-cli
 CGO_ENABLED=1 go build -o trello-cli ./cmd/trello-cli
 ```
 
-Go 1.24.1 or newer:
+Go 1.26.0 or newer:
 
 ```bash
 go install github.com/abigotado/trello-cli/cmd/trello-cli@latest
@@ -51,19 +51,13 @@ Until the next stable tag, `@latest` still resolves to the previous release;
 use the checkout build above when you specifically need the new native macOS
 credential backend.
 
-On macOS, source builds need cgo and the macOS SDK. The native credential
-backend calls Security.framework's `SecItem` APIs directly; it does not invoke
-`/usr/bin/security` or another password-manager subprocess. A Darwin build
-with `CGO_ENABLED=0` is intentionally environment-only: commands can use
-`TRELLO_API_KEY` and `TRELLO_TOKEN`, but stored credentials are unavailable.
-Linux and Windows builds continue to use `go-keyring` with the platform's
-native credential store. Existing macOS entries keep the same service,
-account, and wire schema. An older entry created by `go-keyring` may still have
-a creator-only ACL tied to the binary that wrote it; if the upgraded CLI cannot
-read that entry, run `trello-cli auth migrate-keychain --account NAME`. This
-changes only the access policy and never reads or rewrites the credential value.
-Re-entering the credential with `auth login` remains an alternative. macOS may
-show one authorization prompt per older item during either explicit migration.
+On macOS, source builds need cgo and the macOS SDK. Stored credentials go
+through the shared `core/secretstore` package on every platform: the Keychain on
+macOS, Credential Manager on Windows and a Secret Service provider on Linux.
+Nothing runs `/usr/bin/security` or another helper program, and nothing falls
+back to a file. A macOS build with `CGO_ENABLED=0` is environment-only:
+commands can use `TRELLO_API_KEY` and `TRELLO_TOKEN`, but stored credentials are
+unavailable.
 
 Or from a checkout:
 
@@ -109,18 +103,46 @@ account is named.
 Add `--dry-run` to rehearse: it reports the account it would write to and stores
 nothing.
 
-On macOS, `auth login` and `auth migrate-keychain` are the only credential paths
-allowed to request user authorization. Use `migrate-keychain` when you want to
-keep the existing value untouched; it changes only the ACL of the exact
-`trello-cli` service/account item. Newly created or migrated items use a stable
-allow-any-application ACL: another process already running as the same local
-user is outside this tool's threat model. Reads, logout/delete, rename, and
-ordinary stored-credential updates keep authentication UI disabled and return
-`KEYRING_MIGRATION_REQUIRED` with the account-specific migration command instead
-of prompting. After the one-time migration, normal invocations are
-noninteractive again. Run that command from an interactive macOS session; if
-you cancel the authorization prompt, its error keeps the same account in the
-retry command.
+### Stored credentials
+
+Versions before this one kept credentials in a different form, and this one does
+not read them. Log in once per account with `auth login`; a new API token is the
+safest choice, followed by revoking the old one. Until then a command for that
+account fails with `KEYRING_RELOGIN_REQUIRED` and names the command to run.
+`auth migrate-keychain` is retired: it changes nothing and answers
+`KEYCHAIN_MIGRATION_RETIRED`.
+
+**macOS: log in again after every rebuild or upgrade.** A Keychain item is
+readable only by the binary that wrote it, and trello-cli is built from source
+there without a signing identity, so each new build is a new application.
+Remove older builds: one of them can log in over a newer item and leave it
+readable by any application again.
+
+No command shows Keychain UI. An operation that would need a dialog fails with a
+typed error. On Linux, `auth login` may ask your keyring to unlock; every other
+command reports `KEYRING_LOCKED` instead.
+
+**Linux and Windows: remove the old entry by hand.** Older versions stored
+entries under other names, which this version can neither see nor delete. When
+such an entry may exist, `auth logout` removes what this version stored, forgets
+the name and fails with `KEYRING_OLD_ENTRY_REMAINS`. It says this once: the name
+is forgotten, so a second logout succeeds without finding the old entry, and that
+success does not mean the entry is gone. A later login under the name mentions it
+again, and logging that out fails the same way. Remove the old entry, then revoke
+its token:
+
+- Linux (unlock the keyring first):
+  `secret-tool clear service trello-cli username account:NAME`
+- Windows: in Credential Manager, under Generic Credentials, remove
+  `trello-cli:account:NAME`.
+
+`auth rename` refuses such an account. Log in under the new name, then log out
+the old one. A login made before accounts existed, on any platform, is removed
+the same way under the name `credentials` if this version never listed it.
+
+Known limits on Linux: a keyring that hides items while locked can look empty, so
+unlock it before `auth logout`; and `--timeout` may not bound every call to the
+keyring.
 
 Put the wrong credential under a name? `trello-cli auth rename old new` moves it
 without ever displaying it, and carries the default across if it was the
@@ -131,13 +153,8 @@ prefer stdin. A credential passed as a flag lands in the shell history, and for
 as long as the process runs it is in the argv that `ps` will print for anything
 running as you.
 
-For CI and headless agents, set `TRELLO_API_KEY` and `TRELLO_TOKEN` instead. The
-environment is read before the keychain is touched at all. On macOS, stored
-credential queries disable authentication UI with
-`kSecUseAuthenticationUIFail`: outside the explicit `auth login` migration and
-the ACL-only `auth migrate-keychain` operation, access that would require a
-prompt returns a typed authentication failure instead of hanging an unattended
-invocation.
+For CI and headless agents, set `TRELLO_API_KEY` and `TRELLO_TOKEN` instead.
+The environment is read first, and the credential store is not touched at all.
 
 Credentials are chosen per invocation, most specific first:
 

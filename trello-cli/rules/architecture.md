@@ -12,7 +12,7 @@ from that.
 | `internal/cli` | cobra commands, flag wiring, one file per noun | import `net/http`; contain business logic |
 | `internal/resolve` | name → ID resolution, ambiguity, index cache | render user-facing text |
 | `internal/output` | envelope, `--fields` projection, text renderer | make network calls |
-| `internal/auth` | `CredentialStore`: env, then OS keychain | be imported by `internal/trello` |
+| `internal/auth` | `CredentialStore`: env, then the OS credential store through `core/secretstore` | be imported by `internal/trello` |
 | `internal/config` | defaults: base URL, timeout, default board/list | read credentials |
 | `internal/trello` | REST client, pacing, retry, models | format user-facing text; import `internal/auth` |
 | `internal/errx` | typed errors, exit codes, hints | import anything else in this module |
@@ -27,7 +27,7 @@ Three invariants, verified with `go list -deps` rather than by eye:
 
 - **`internal/trello` must not import `internal/auth`.** Credentials arrive as
   a value in the client constructor. Importing `auth` inverts the arrow and
-  makes the client untestable without a keychain.
+  makes the client untestable without a credential store.
 - **`internal/errx` imports nothing from this module.** The `candidates`
   payload therefore uses `errx.Candidate`, never `[]trello.Board`. A convenience
   import here is what turns the bottom of the stack into a cycle.
