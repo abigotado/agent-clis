@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/abigotado/trello-cli/internal/errx"
+	"github.com/abigotado/agent-clis/trello-cli/internal/errx"
 )
 
 // env builds a lookup over a fixed map, so no test depends on the developer's

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/abigotado/trello-cli/internal/errx"
+	"github.com/abigotado/agent-clis/trello-cli/internal/errx"
 )
 
 func env(pairs map[string]string) func(string) (string, bool) {

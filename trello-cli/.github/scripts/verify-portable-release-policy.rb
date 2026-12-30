@@ -46,7 +46,7 @@ else
   errors << "build must disable cgo" unless Array(build["env"]).include?("CGO_ENABLED=0")
   errors << "build must not override the platform matrix with targets" unless Array(build["targets"]).empty?
 
-  version_flag = "-X github.com/abigotado/trello-cli/internal/cli.releaseVersion=v{{ .Version }}"
+  version_flag = "-X github.com/abigotado/agent-clis/trello-cli/internal/cli.releaseVersion=v{{ .Version }}"
   unless Array(build["ldflags"]).any? { |flags| flags.include?(version_flag) }
     errors << "build must inject the releaseVersion fallback"
   end

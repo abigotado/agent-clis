@@ -3,9 +3,9 @@ package cli
 import (
 	"context"
 
-	"github.com/abigotado/trello-cli/internal/errx"
-	"github.com/abigotado/trello-cli/internal/output"
-	"github.com/abigotado/trello-cli/internal/skills"
+	"github.com/abigotado/agent-clis/trello-cli/internal/errx"
+	"github.com/abigotado/agent-clis/trello-cli/internal/output"
+	"github.com/abigotado/agent-clis/trello-cli/internal/skills"
 	"github.com/spf13/cobra"
 )
 

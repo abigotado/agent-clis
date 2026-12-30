@@ -6,8 +6,8 @@ import (
 	"os"
 	"runtime/debug"
 
-	"github.com/abigotado/trello-cli/internal/cli"
-	"github.com/abigotado/trello-cli/internal/errx"
+	"github.com/abigotado/agent-clis/trello-cli/internal/cli"
+	"github.com/abigotado/agent-clis/trello-cli/internal/errx"
 )
 
 func main() {

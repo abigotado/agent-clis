@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/abigotado/trello-cli/internal/errx"
+	"github.com/abigotado/agent-clis/trello-cli/internal/errx"
 )
 
 func TestNoCGOResolverEnvironmentBypassesUnsupportedStore(t *testing.T) {

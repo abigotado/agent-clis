@@ -5,7 +5,7 @@ import (
 	"runtime"
 	"runtime/debug"
 
-	"github.com/abigotado/trello-cli/internal/output"
+	"github.com/abigotado/agent-clis/trello-cli/internal/output"
 	"github.com/spf13/cobra"
 )
 

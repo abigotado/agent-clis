@@ -16,12 +16,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/abigotado/trello-cli/internal/auth"
-	"github.com/abigotado/trello-cli/internal/config"
-	"github.com/abigotado/trello-cli/internal/errx"
-	"github.com/abigotado/trello-cli/internal/output"
-	"github.com/abigotado/trello-cli/internal/resolve"
-	"github.com/abigotado/trello-cli/internal/trello"
+	"github.com/abigotado/agent-clis/trello-cli/internal/auth"
+	"github.com/abigotado/agent-clis/trello-cli/internal/config"
+	"github.com/abigotado/agent-clis/trello-cli/internal/errx"
+	"github.com/abigotado/agent-clis/trello-cli/internal/output"
+	"github.com/abigotado/agent-clis/trello-cli/internal/resolve"
+	"github.com/abigotado/agent-clis/trello-cli/internal/trello"
 	"github.com/spf13/cobra"
 )
 
@@ -122,7 +122,7 @@ func NewApp() *App {
 
 // docs/commands.md and the shipped skill reference are produced from this
 // command tree, so a flag cannot be renamed here and left stale there.
-//go:generate go run github.com/abigotado/trello-cli/tools/gencommands
+//go:generate go run github.com/abigotado/agent-clis/trello-cli/tools/gencommands
 
 // NewRootCommand assembles the command tree.
 func (a *App) NewRootCommand() *cobra.Command {

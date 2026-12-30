@@ -25,7 +25,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/abigotado/trello-cli/internal/errx"
+	"github.com/abigotado/agent-clis/trello-cli/internal/errx"
 )
 
 // maxAttempts bounds how many times one request is sent.

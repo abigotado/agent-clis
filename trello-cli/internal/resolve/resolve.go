@@ -18,8 +18,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/abigotado/trello-cli/internal/errx"
-	"github.com/abigotado/trello-cli/internal/trello"
+	"github.com/abigotado/agent-clis/trello-cli/internal/errx"
+	"github.com/abigotado/agent-clis/trello-cli/internal/trello"
 )
 
 // Kind names what is being resolved. It becomes part of the error code, so the

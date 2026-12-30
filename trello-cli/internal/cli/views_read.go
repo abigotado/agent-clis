@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/abigotado/trello-cli/internal/output"
-	"github.com/abigotado/trello-cli/internal/trello"
+	"github.com/abigotado/agent-clis/trello-cli/internal/output"
+	"github.com/abigotado/agent-clis/trello-cli/internal/trello"
 )
 
 // Views adapt Trello models to output.Renderable.

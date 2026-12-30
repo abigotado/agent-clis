@@ -107,7 +107,7 @@ func TestBuiltSourceDistributionReportsInjectedReleaseVersion(t *testing.T) {
 		"go", "build",
 		"-buildvcs=false",
 		"-trimpath",
-		"-ldflags=-X github.com/abigotado/trello-cli/internal/cli.releaseVersion=v9.8.7",
+		"-ldflags=-X github.com/abigotado/agent-clis/trello-cli/internal/cli.releaseVersion=v9.8.7",
 		"-o", binaryPath,
 		"./cmd/trello-cli",
 	)

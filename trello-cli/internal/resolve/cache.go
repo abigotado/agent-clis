@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/abigotado/trello-cli/internal/lockfile"
+	"github.com/abigotado/agent-clis/trello-cli/internal/lockfile"
 )
 
 // cacheVersion is bumped when the on-disk shape changes. A file with a

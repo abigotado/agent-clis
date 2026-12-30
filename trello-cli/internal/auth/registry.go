@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/abigotado/trello-cli/internal/lockfile"
+	"github.com/abigotado/agent-clis/trello-cli/internal/lockfile"
 
-	"github.com/abigotado/trello-cli/internal/errx"
+	"github.com/abigotado/agent-clis/trello-cli/internal/errx"
 )
 
 const registryVersion = 1

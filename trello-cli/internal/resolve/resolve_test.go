@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/abigotado/trello-cli/internal/errx"
-	"github.com/abigotado/trello-cli/internal/trello"
+	"github.com/abigotado/agent-clis/trello-cli/internal/errx"
+	"github.com/abigotado/agent-clis/trello-cli/internal/trello"
 )
 
 // fakeFetcher counts calls so tests can assert that an explicit id costs no

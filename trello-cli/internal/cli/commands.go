@@ -8,8 +8,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/abigotado/trello-cli/internal/auth"
-	"github.com/abigotado/trello-cli/internal/errx"
+	"github.com/abigotado/agent-clis/trello-cli/internal/auth"
+	"github.com/abigotado/agent-clis/trello-cli/internal/errx"
 	"github.com/spf13/cobra"
 )
 

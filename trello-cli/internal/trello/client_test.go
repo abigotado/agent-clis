@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/abigotado/trello-cli/internal/errx"
+	"github.com/abigotado/agent-clis/trello-cli/internal/errx"
 )
 
 // newTestClient builds a client against srv that records sleeps instead of

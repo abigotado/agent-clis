@@ -26,7 +26,7 @@ builds:
     # archives use the same fallback seam as the Homebrew Formula; a module
     # version embedded by `go install` still takes precedence at runtime.
     ldflags:
-      - -s -w -X github.com/abigotado/trello-cli/internal/cli.releaseVersion=v{{ .Version }}
+      - -s -w -X github.com/abigotado/agent-clis/trello-cli/internal/cli.releaseVersion=v{{ .Version }}
     mod_timestamp: "{{ .CommitTimestamp }}"
     goos: [linux, windows]
     goarch: [amd64, arm64]

@@ -4,10 +4,10 @@ import (
 	"context"
 	"strconv"
 
-	"github.com/abigotado/trello-cli/internal/errx"
-	"github.com/abigotado/trello-cli/internal/output"
-	"github.com/abigotado/trello-cli/internal/resolve"
-	"github.com/abigotado/trello-cli/internal/trello"
+	"github.com/abigotado/agent-clis/trello-cli/internal/errx"
+	"github.com/abigotado/agent-clis/trello-cli/internal/output"
+	"github.com/abigotado/agent-clis/trello-cli/internal/resolve"
+	"github.com/abigotado/agent-clis/trello-cli/internal/trello"
 	"github.com/spf13/cobra"
 )
 

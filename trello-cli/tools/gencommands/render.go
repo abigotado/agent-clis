@@ -11,7 +11,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/abigotado/trello-cli/internal/cli"
+	"github.com/abigotado/agent-clis/trello-cli/internal/cli"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )

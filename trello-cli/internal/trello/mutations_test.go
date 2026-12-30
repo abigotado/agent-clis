@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/abigotado/trello-cli/internal/errx"
+	"github.com/abigotado/agent-clis/trello-cli/internal/errx"
 )
 
 // recorder captures what the client actually sent, so each mutation is

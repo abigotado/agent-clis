@@ -22,9 +22,9 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/abigotado/trello-cli/assets"
-	"github.com/abigotado/trello-cli/internal/errx"
-	"github.com/abigotado/trello-cli/internal/lockfile"
+	"github.com/abigotado/agent-clis/trello-cli/assets"
+	"github.com/abigotado/agent-clis/trello-cli/internal/errx"
+	"github.com/abigotado/agent-clis/trello-cli/internal/lockfile"
 )
 
 // SkillName is the directory the skill installs into, under each provider's

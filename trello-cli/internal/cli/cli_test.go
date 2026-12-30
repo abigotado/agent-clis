@@ -16,11 +16,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/abigotado/trello-cli/internal/auth"
-	"github.com/abigotado/trello-cli/internal/errx"
-	"github.com/abigotado/trello-cli/internal/resolve"
-	"github.com/abigotado/trello-cli/internal/skills"
-	"github.com/abigotado/trello-cli/internal/trello"
+	"github.com/abigotado/agent-clis/trello-cli/internal/auth"
+	"github.com/abigotado/agent-clis/trello-cli/internal/errx"
+	"github.com/abigotado/agent-clis/trello-cli/internal/resolve"
+	"github.com/abigotado/agent-clis/trello-cli/internal/skills"
+	"github.com/abigotado/agent-clis/trello-cli/internal/trello"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )

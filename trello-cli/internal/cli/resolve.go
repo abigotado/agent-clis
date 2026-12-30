@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/abigotado/trello-cli/internal/errx"
-	"github.com/abigotado/trello-cli/internal/resolve"
+	"github.com/abigotado/agent-clis/trello-cli/internal/errx"
+	"github.com/abigotado/agent-clis/trello-cli/internal/resolve"
 	"github.com/spf13/cobra"
 )
 
