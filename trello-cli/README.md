@@ -24,6 +24,11 @@ parsing loop. `--help` is the one exception: it is prose, for people.
 
 ## Install
 
+The source now lives in the
+[`agent-clis`](https://github.com/abigotado/agent-clis) monorepo. No release has
+been published from it yet, so the commands below still build the old
+[`abigotado/trello-cli`](https://github.com/abigotado/trello-cli) repository.
+
 The old Homebrew cask is being retired because it installed a downloaded,
 unsigned macOS executable and removed its quarantine metadata. Do not reinstall
 it. A source-building macOS Formula will replace it after the next stable tag

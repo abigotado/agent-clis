@@ -7,6 +7,7 @@ tool is its own Go module in its own directory. There is no root module.
 | --- | --- | --- |
 | [`youtrack-agent-cli/`](https://github.com/abigotado/agent-clis/tree/main/youtrack-agent-cli) | `github.com/abigotado/agent-clis/youtrack-agent-cli` | `youtrack-agent-cli/vX.Y.Z` |
 | [`confluence-cli/`](https://github.com/abigotado/agent-clis/tree/main/confluence-cli) | `github.com/abigotado/agent-clis/confluence-cli` | `confluence-cli/vX.Y.Z` |
+| [`trello-cli/`](https://github.com/abigotado/agent-clis/tree/main/trello-cli) | `github.com/abigotado/agent-clis/trello-cli` | `trello-cli/vX.Y.Z` |
 | [`core/`](https://github.com/abigotado/agent-clis/tree/main/core) | `github.com/abigotado/agent-clis/core` | `core/vX.Y.Z` |
 
 Installation and usage are in each tool's own README. `core/` is a library, not
@@ -24,6 +25,9 @@ Manager, Linux Secret Service) that the tools import.
   Homebrew formula stay at
   [`abigotado/confluence-cli`](https://github.com/abigotado/confluence-cli)
   (v0.1.x) until the first monorepo release.
+- `trello-cli` cannot be released from this repository yet either. Its releases
+  stay at [`abigotado/trello-cli`](https://github.com/abigotado/trello-cli)
+  until the first monorepo release.
 - `go.work` is not committed. Build each module with `GOWORK=off`.
 
 Contribution rules are in [CONTRIBUTING.md](CONTRIBUTING.md), and the agent

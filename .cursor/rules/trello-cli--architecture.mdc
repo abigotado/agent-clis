@@ -1,6 +1,7 @@
 ---
 description: trello-cli package boundaries and dependency direction.
-alwaysApply: true
+alwaysApply: false
+globs: "trello-cli/**"
 ---
 
 # Architecture

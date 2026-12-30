@@ -1,4 +1,4 @@
-name: Bug report
+name: trello-cli bug report
 description: The binary does something it should not, or reports it wrongly.
 labels: ["bug"]
 body:
@@ -9,7 +9,7 @@ body:
         parameters, so a command line, a log, or `--verbose` output can contain
         a live credential. Redact the query string. If you think a token has
         already been exposed, see
-        [SECURITY.md](https://github.com/abigotado/trello-cli/blob/main/SECURITY.md).
+        [SECURITY.md](https://github.com/abigotado/agent-clis/blob/main/trello-cli/SECURITY.md).
 
   - type: input
     id: version

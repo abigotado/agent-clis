@@ -12,7 +12,7 @@ release, and there are no backports to earlier tags.
 ## Reporting a vulnerability
 
 Report privately through GitHub:
-[**Report a vulnerability**](https://github.com/abigotado/trello-cli/security/advisories/new).
+[**Report a vulnerability**](https://github.com/abigotado/agent-clis/security/advisories/new).
 That opens a draft advisory visible only to the maintainer.
 
 Do not open a public issue for a suspected vulnerability, and do not describe
@@ -70,7 +70,7 @@ no supported installer runs `xattr` or otherwise bypasses Gatekeeper.
   stdout.
 - Anything that makes an invocation act on a different account or board than
   the resolution order in
-  [`.agents/rules/secrets.md`](.agents/rules/secrets.md) specifies.
+  [`rules/secrets.md`](rules/secrets.md) specifies.
 - Credential material reachable by another local OS user at ordinary
   permissions.
 - A macOS credential path that invokes `/usr/bin/security`, a password-manager
