@@ -3,7 +3,7 @@
 require "yaml"
 
 path = ARGV.fetch(0) do
-  warn "usage: verify-portable-release-policy.rb PATH"
+  warn "usage: verify-trello-cli-release-config.rb PATH"
   exit 2
 end
 

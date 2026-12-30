@@ -668,6 +668,7 @@ SCAN_EXEMPT = %w[
   .github/scripts/verify-portable-release-policy.rb
   .github/scripts/verify-portable-release-policy_test.rb
   .github/scripts/verify-confluence-cli-release-config_test.rb
+  .github/scripts/verify-trello-cli-release-config_test.rb
 ].freeze
 # Files under tools/sign-release that drive `gh` to upload and publish, by exact
 # path, exempt from the `gh api|release` alternative of the publication-action

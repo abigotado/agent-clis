@@ -5,10 +5,10 @@ require "open3"
 require "tempfile"
 require "yaml"
 
-class VerifyPortableReleasePolicyTest < Minitest::Test
+class VerifyTrelloCliReleaseConfigTest < Minitest::Test
   ROOT = File.expand_path("../..", __dir__)
-  VERIFIER = File.join(__dir__, "verify-portable-release-policy.rb")
-  CONFIG = YAML.safe_load(File.read(File.join(ROOT, ".goreleaser.yaml")), permitted_classes: [], aliases: false)
+  VERIFIER = File.join(__dir__, "verify-trello-cli-release-config.rb")
+  CONFIG = YAML.safe_load(File.read(File.join(ROOT, "trello-cli/.goreleaser.yaml")), permitted_classes: [], aliases: false)
 
   def verify(config)
     Tempfile.create(["goreleaser", ".yaml"]) do |file|

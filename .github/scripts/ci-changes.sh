@@ -2,9 +2,10 @@
 # Decide which CI jobs a change needs and write the result to GITHUB_OUTPUT.
 # Any doubt selects every job: skipping a needed check is the failure to avoid.
 #
-# Outputs, always all six and written once:
+# Outputs, always all seven and written once:
 #   youtrack    the youtrack-agent-cli jobs are needed because of its own paths
 #   confluence  the confluence-cli jobs are needed because of its own paths
+#   trello      the trello-cli job is needed because of its own paths
 #   core        core/ changed (its job always runs; the flag feeds later jobs)
 #   tools       tools/sign-release changed (the tools job)
 #   clis        JSON array of the registered CLI modules (every module but core
@@ -17,10 +18,12 @@ set -euo pipefail
 registered_modules="confluence-cli/go.mod
 core/go.mod
 tools/sign-release/go.mod
+trello-cli/go.mod
 youtrack-agent-cli/go.mod"
 
 youtrack=false
 confluence=false
+trello=false
 core=false
 tools=false
 all=false
@@ -36,8 +39,8 @@ clis_json() {
 }
 
 emit_and_exit() {
-  printf 'youtrack=%s\nconfluence=%s\ncore=%s\ntools=%s\nclis=%s\nall=%s\n' \
-    "${youtrack}" "${confluence}" "${core}" "${tools}" "$(clis_json)" "${all}" >>"${GITHUB_OUTPUT:?GITHUB_OUTPUT is not set}"
+  printf 'youtrack=%s\nconfluence=%s\ntrello=%s\ncore=%s\ntools=%s\nclis=%s\nall=%s\n' \
+    "${youtrack}" "${confluence}" "${trello}" "${core}" "${tools}" "$(clis_json)" "${all}" >>"${GITHUB_OUTPUT:?GITHUB_OUTPUT is not set}"
   exit 0
 }
 
@@ -45,6 +48,7 @@ run_everything() {
   echo "ci-changes: selecting every job: $1" >&2
   youtrack=false
   confluence=false
+  trello=false
   core=false
   tools=false
   all=true
@@ -76,6 +80,7 @@ while IFS= read -r path; do
   case "${path}" in
     youtrack-agent-cli/*) youtrack=true ;;
     confluence-cli/*) confluence=true ;;
+    trello-cli/*) trello=true ;;
     core/*) core=true ;;
     tools/sign-release/*) tools=true ;;
     *) run_everything "shared path ${path}" ;;
