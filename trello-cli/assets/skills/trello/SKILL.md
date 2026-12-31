@@ -123,12 +123,11 @@ the user to take that action; do not look for credentials yourself.
   for a new login.
 - `KEYRING_OLD_ENTRY_REMAINS` from `auth logout`: an older version's entry may
   still be stored. Tell the user to remove it as `hint` says and revoke that
-  token; do not report the logout as complete. It is said once: a second logout
-  succeeds without finding the old entry, so do not retry to clear the error.
-  For a name longer than 120 bytes a second logout is a usage error. If `hint`
-  names another spelling of the account (Windows), the warning repeats while
-  that account is registered. Its current login is separate: never log it out
-  to silence the warning.
+  token; do not report the logout as complete and do not retry it. The name is
+  forgotten, so a later logout does not show that the old entry is gone. If
+  `hint` names another spelling of the account (Windows), the old entry may be
+  that account's; its current login is separate and stays, so never log it out
+  to silence the warning. The warning repeats while that account is registered.
 - `KEYRING_OLD_ENTRY_REMAINS` from `auth rename`: nothing changed. The user logs
   in under the new name first, then logs out the old one, as `hint` says.
 - `KEYRING_CONTENDED` (exit 6): another trello-cli call is changing

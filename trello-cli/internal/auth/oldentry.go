@@ -48,19 +48,14 @@ func OldEntryNote(goos, account string) string {
 }
 
 // OldEntryAfterLogout reports a logout that removed the current item and the
-// name, but cannot vouch for an old item. twin says another registered account
-// differs only in case, which leaves no promise about a later logout.
-func OldEntryAfterLogout(goos, account string, twin bool) error {
-	next := "the name is forgotten, so another logout will succeed without finding it"
-	if twin {
-		next = "the name is forgotten"
-	}
-	return errx.Auth("KEYRING_OLD_ENTRY_REMAINS", "the current entry and the name of account %q were removed, but an entry stored by an older trello-cli may remain; %s", account, next).
+// name, but cannot vouch for an old item.
+func OldEntryAfterLogout(goos, account string) error {
+	return errx.Auth("KEYRING_OLD_ENTRY_REMAINS", "the current entry and the name of account %q were removed, but an entry stored by an older trello-cli may remain; the name is forgotten, and a later logout does not show that the old entry is gone", account).
 		WithHint("%s; then revoke that token in Trello and use a new one", oldEntryRemoval(goos, account))
 }
 
-// OldEntryUnderOtherSpelling is OldEntryAfterLogout for a name that is not
-// registered while other, differing only in case, is. The old item may be that
+// OldEntryUnderOtherSpelling is OldEntryAfterLogout for a name that has a
+// registered other spelling, differing only in case. The old item may be that
 // account's, whose current login is separate, so only manual removal is advised.
 func OldEntryUnderOtherSpelling(goos, account, other string) error {
 	return errx.Auth("KEYRING_OLD_ENTRY_REMAINS", "the current entry of account %q was removed, but an entry stored by an older trello-cli may remain, and Windows does not tell %q and %q apart there; this is reported while %q is registered", account, account, other, other).

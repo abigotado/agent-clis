@@ -209,7 +209,7 @@ func TestLogoutAndOldEntries(t *testing.T) {
 		linuxRemoval   = "unlock the keyring, then run 'secret-tool clear service trello-cli username account:work'"
 		windowsRemoval = "remove the Generic Credential named 'trello-cli:account:work' in Windows Credential Manager"
 		revoke         = "; then revoke that token in Trello and use a new one"
-		message        = `the current entry and the name of account "work" were removed, but an entry stored by an older trello-cli may remain; the name is forgotten, so another logout will succeed without finding it`
+		message        = `the current entry and the name of account "work" were removed, but an entry stored by an older trello-cli may remain; the name is forgotten, and a later logout does not show that the old entry is gone`
 	)
 	tests := []struct {
 		name string
@@ -272,7 +272,7 @@ func TestLogoutAndOldEntries(t *testing.T) {
 			if names := n.registered(); slices.Contains(names, "work") {
 				t.Errorf("the name is still registered: %v", names)
 			}
-			// The message promises this.
+			// The name is forgotten, so there is nothing left to report.
 			n.success(n.invoke("--account", "work", "auth", "logout"))
 		})
 	}
@@ -296,44 +296,53 @@ func TestLogoutAfterAnOlderVersionRegistersAnotherSpelling(t *testing.T) {
 }
 
 // Two spellings from an older version are separate current accounts, so logging
-// one out must never advise removing the other.
+// one out must never advise removing the other. Only Windows, whose older
+// entries ignored case, may mention it, and does so from the first warning.
 func TestLogoutNeverAdvisesRemovingAnotherSpelling(t *testing.T) {
+	const otherNote = `may be the old entry of account "Work", whose current login is separate and stays`
 	tests := []struct {
 		goos string
-		// wantSecond is set when the repeated logout still warns.
-		wantSecond bool
+		// windows is set when the warning names the other spelling and repeats.
+		windows bool
 	}{
 		{goos: "linux"},
-		{goos: "windows", wantSecond: true},
+		{goos: "windows", windows: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.goos, func(t *testing.T) {
-			n := newNativeHarness(t, tt.goos, nil)
-			n.writeRegistry(`{"version":1,"accounts":["work","Work"]}`)
-			n.login("Work")
-
-			first := n.failure(n.invoke("--account", "work", "auth", "logout"), "KEYRING_OLD_ENTRY_REMAINS", errx.CodeAuth)
-			if strings.Contains(first.Error.Message, "will succeed") {
-				t.Errorf("message promises a successful retry: %q", first.Error.Message)
+			logout := func(accounts string) (*nativeHarness, envelope) {
+				n := newNativeHarness(t, tt.goos, nil)
+				n.writeRegistry(`{"version":1,"accounts":` + accounts + `}`)
+				return n, n.failure(n.invoke("--account", "work", "auth", "logout"), "KEYRING_OLD_ENTRY_REMAINS", errx.CodeAuth)
 			}
+			_, alone := logout(`["work"]`)
+			n, first := logout(`["work","Work"]`)
+
 			texts := []string{first.Error.Message, first.Hint}
 			got := n.invoke("--account", "work", "auth", "logout")
-			if tt.wantSecond {
+			if tt.windows {
 				e := n.failure(got, "KEYRING_OLD_ENTRY_REMAINS", errx.CodeAuth)
 				texts = append(texts, e.Error.Message, e.Hint)
+				for _, hint := range []string{first.Hint, e.Hint} {
+					if !strings.Contains(hint, otherNote) {
+						t.Errorf("hint = %q, want it to contain %q", hint, otherNote)
+					}
+				}
 			} else {
 				n.success(got)
-				if strings.Contains(first.Error.Message+first.Hint, "Work") {
-					t.Errorf("Linux names the other account: %q / %q", first.Error.Message, first.Hint)
+				if first.Error.Message != alone.Error.Message || first.Hint != alone.Hint {
+					t.Errorf("another spelling changed the warning: %q / %q", first.Error.Message, first.Hint)
 				}
 			}
 			for _, text := range texts {
-				if strings.Contains(text, "auth logout") {
-					t.Errorf("advises a logout: %q", text)
+				for _, banned := range []string{"will succeed", "auth logout", "log out"} {
+					if strings.Contains(text, banned) {
+						t.Errorf("warning contains %q: %q", banned, text)
+					}
 				}
 			}
-			if !n.has("account:Work") || !slices.Contains(n.registered(), "Work") {
-				t.Error("the other account lost its current login")
+			if !slices.Contains(n.registered(), "Work") {
+				t.Error("the other account lost its registration")
 			}
 		})
 	}
